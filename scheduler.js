@@ -372,6 +372,30 @@
     return { card: unseen[0], cycled: cycled, resetSeen: cycled };
   }
 
+  function compareEndless(a, b) {
+    var la = a.lastAttempt || a.memorized || '';
+    var lb = b.lastAttempt || b.memorized || '';
+    if (la !== lb) return la < lb ? -1 : 1;
+    return (a.ref || '').localeCompare(b.ref || '');
+  }
+  /** Long-term review cards in endless order (least-recent first, then ref). Does not mutate cards. */
+  function endlessPool(cards, todayStr, cfg) {
+    return (cards || []).filter(function (c) { return isLongTermReview(c, todayStr, cfg); }).sort(compareEndless);
+  }
+  /**
+   * Next card after `afterId` in the endless ring, wrapping to the first at the end.
+   * If afterId is missing or no longer in the pool, returns the first card. Does not mutate cards or due dates.
+   */
+  function nextEndless(cards, afterId, todayStr, cfg) {
+    var pool = endlessPool(cards, todayStr, cfg);
+    if (!pool.length) return null;
+    if (!afterId) return pool[0];
+    var i, k = -1;
+    for (i = 0; i < pool.length; i++) if (pool[i].id === afterId) { k = i; break; }
+    if (k < 0) return pool[0];
+    return pool[(k + 1) % pool.length];
+  }
+
   return {
     BLOCK_TARGETS: BLOCK_TARGETS, DEMO_BLOCK_TARGETS: DEMO_BLOCK_TARGETS,
     DEMO_CORRECT_REPEATS: DEMO_CORRECT_REPEATS, DEMO_SEED_VERSION: DEMO_SEED_VERSION,
@@ -384,6 +408,6 @@
     describe: describe, demoSpread: demoSpread, verseNum: verseNum,
     normRef: normRef, libraryId: libraryId, parseMemorized: parseMemorized, staggerDue: staggerDue,
     isPlaceholderSeed: isPlaceholderSeed, makeLibraryCard: makeLibraryCard, migrateLibrary: migrateLibrary,
-    isLongTermReview: isLongTermReview, pickEndless: pickEndless
+    isLongTermReview: isLongTermReview, pickEndless: pickEndless, endlessPool: endlessPool, nextEndless: nextEndless
   };
 });

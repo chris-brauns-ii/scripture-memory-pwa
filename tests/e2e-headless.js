@@ -360,8 +360,56 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(await ev('window.__sm.state().study.endless') === false, 'endless: Stop clears endless state');
   ok(await ev('JSON.stringify(window.__sm.state().cards.map(c=>({id:c.id,due:c.due,lastAttempt:c.lastAttempt||null,reviewCount:c.reviewCount||0,consecutiveFails:c.consecutiveFails||0,phase:c.phase,pending:c.pendingCorrection||null})))') === dueSnap, 'endless: Stop does not touch due dates');
 
+  // ---- endless resume: pick up at the next verse after Stop, even after a "reload"
+  const firstEndlessId = await ev('window.__sm.endlessResume()');
+  // The session just stopped after a long run, so the bookmark should already be set to the next verse.
+  ok(!!firstEndlessId, 'endless resume: Stop leaves a bookmark (' + firstEndlessId + ')');
+  await ev('window.__sm.startEndless()');
+  await sleep(250);
+  const resumedId = await ev('window.__sm.state().study.cardId');
+  const resumedRef = await ev('window.__sm.state().cards.find(c=>c.id===window.__sm.state().study.cardId).ref');
+  ok(resumedId === firstEndlessId, 'endless resume: a new session starts on the bookmarked verse (' + resumedRef + ')');
+  ok(await ev('/Resuming at /.test(document.body.innerText) && document.body.innerText.indexOf(' + JSON.stringify(resumedRef) + ') >= 0'), 'endless resume: shows a Resuming at <ref> cue (' + resumedRef + ')');
+  // complete this verse, stop on the following one, simulate reload by clearing in-memory endless state (bookmark is in localStorage)
+  await ev('window.__sm.gradeAttempt(window.__sm.state().cards.find(c=>c.id===window.__sm.state().study.cardId).text)');
+  await ev('window.__sm.nextPressed()');
+  await sleep(200);
+  const afterAdvance = await ev('window.__sm.state().study.cardId');
+  ok(afterAdvance && afterAdvance !== resumedId, 'endless resume: after a recitation the bookmark moves to the next verse');
+  ok(await ev('window.__sm.endlessResume()') === afterAdvance, 'endless resume: the bookmark is persisted as the verse now on screen');
+  await ev('window.__sm.stopEndless()');
+  await sleep(150);
+  ok(await ev('window.__sm.endlessResume()') === afterAdvance, 'endless resume: Stop on an unrecited verse keeps that verse as the bookmark');
+  // "reload": drop in-memory session state, keep storage
+  await ev(`(()=>{ const sm=window.__sm, t=sm.state(); t.study.endless=false; t.study.endlessSeen=[]; t.study.cardId=null; t.study.lastCardId=null; t.study.inSession=false; t.study.mode='idle'; t.study.result=null; sm.goToday(); })()`);
+  await sleep(150);
+  await ev('window.__sm.startEndless()');
+  await sleep(250);
+  ok(await ev('window.__sm.state().study.cardId') === afterAdvance, 'endless resume: after a reload the session picks up at the same bookmarked verse');
+  ok(await ev('JSON.stringify(window.__sm.state().cards.map(c=>({id:c.id,due:c.due,lastAttempt:c.lastAttempt||null,reviewCount:c.reviewCount||0,consecutiveFails:c.consecutiveFails||0,phase:c.phase,pending:c.pendingCorrection||null})))') === dueSnap, 'endless resume: dues are still unchanged');
+  // wrap: bookmark the last card in the pool, then finishing it should start at the first
+  await ev('window.__sm.stopEndless()');
+  const wrap = await ev(`(()=>{
+    const t = Scheduler.today(window.__sm.state().settings.dayOffset||0);
+    const pool = Scheduler.endlessPool(window.__sm.state().cards, t);
+    Store.saveEndlessResume(pool[pool.length-1].id, false);
+    return { last: pool[pool.length-1].id, first: pool[0].id, n: pool.length };
+  })()`);
+  await ev('window.__sm.startEndless()');
+  await sleep(200);
+  // startEndless with resume=last card starts AT the last card; wrapping happens when that card is finished.
+  ok(await ev('window.__sm.state().study.cardId') === wrap.last, 'endless resume: a bookmark on the last verse starts there, not at the first');
+  await ev('window.__sm.gradeAttempt(window.__sm.state().cards.find(c=>c.id===window.__sm.state().study.cardId).text)');
+  await ev('window.__sm.nextPressed()');
+  await sleep(200);
+  ok(await ev('window.__sm.state().study.cardId') === wrap.first, 'endless resume: finishing the last verse wraps around to the first');
+  await ev('window.__sm.stopEndless()');
+  await ev('Store.saveEndlessResume(null, false)');
+  ok(await ev('JSON.stringify(window.__sm.state().cards.map(c=>({id:c.id,due:c.due,lastAttempt:c.lastAttempt||null,reviewCount:c.reviewCount||0,consecutiveFails:c.consecutiveFails||0,phase:c.phase,pending:c.pendingCorrection||null})))') === dueSnap, 'endless resume: wrapping still leaves due dates untouched');
 
-  // ================= debug log (sm-v16) =================
+
+
+  // ================= debug log (sm-v17) =================
   const pyCheck = (file) => require('node:child_process').execFileSync('python3', ['-c', 'import zipfile,sys,json;z=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;print(json.dumps(z.namelist()))', file]).toString().trim();
   const DBG = 'window.__sm.debug', DL = 'DebugLog';
   const records = async () => JSON.parse(await ev(`${DL}.buildExport({}).then(async x=>JSON.stringify(DebugLog.readZip(x.bytes).filter(f=>f.name==='attempts.json').map(f=>JSON.parse(new TextDecoder().decode(f.data)).attempts)[0]))`));
@@ -377,7 +425,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
     const r0 = real[0];
     const need = ['id', 'ts', 'cardId', 'ref', 'translation', 'kind', 'stage', 'engine', 'refText', 'transcript', 'interim', 'score', 'thresholds', 'decision', 'overrides', 'hint', 'typed', 'durations', 'appVersion', 'userAgent', 'clip', 'session'];
     ok(need.every(k => k in r0), 'debug log: a record has every field (' + need.filter(k => !(k in r0)).join(',') + ' missing)');
-    ok(r0.appVersion === 'sm-v16' && /HeadlessChrome|Chrome/.test(r0.userAgent), 'debug log: app version and user agent are recorded');
+    ok(r0.appVersion === 'sm-v17' && /HeadlessChrome|Chrome/.test(r0.userAgent), 'debug log: app version and user agent are recorded');
     ok(r0.decision.pass === true && r0.thresholds.mode === 'strict' && r0.score.errors === 0 && r0.final && r0.final.pass === true && r0.committed === true, 'debug log: strict decision, thresholds, score and committed outcome recorded');
     ok(r0.interim.length >= 1 && r0.durations.listenMs > 0 && r0.durations.firstResultMs > 0 && r0.durations.timeToResultMs > 0, 'debug log: interim transcripts and listen / result timings recorded');
     ok(r0.clip.stored === true && r0.clip.bytes > 500 && /webm|mp4|ogg/.test(r0.clip.mime) && r0.clip.status === 'recorded', 'debug log: the fake mic clip is linked to the record (' + r0.clip.bytes + ' bytes, ' + r0.clip.mime + ')');
@@ -441,7 +489,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   await sleep(300);
 
   // 4) export: zip has attempts.json, attempts.csv, audio/<timestamp>_<ref>.<ext>; python's zipfile (CRC-checked) opens it
-  const exp = await ev(`DebugLog.buildExport({appVersion:'sm-v16'}).then(x=>({name:x.name,files:x.files,attempts:x.attempts,clips:x.clips,b64:btoa(String.fromCharCode(...x.bytes))}))`);
+  const exp = await ev(`DebugLog.buildExport({appVersion:'sm-v17'}).then(x=>({name:x.name,files:x.files,attempts:x.attempts,clips:x.clips,b64:btoa(String.fromCharCode(...x.bytes))}))`);
   fs.mkdirSync('/tmp/sm-debug-e2e', { recursive: true });
   const zipPath = '/tmp/sm-debug-e2e/' + exp.name;
   fs.writeFileSync(zipPath, Buffer.from(exp.b64, 'base64'));
@@ -604,7 +652,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(await ev('window.__sm.state().cards.find(c=>c.id==="e2e-noise").blockReps') === 11, 'noise: a real recitation still counts as a rep');
 
   ok(await ev('document.fonts.ready.then(()=>document.fonts.check("16px Newsreader") && document.fonts.check("16px Vollkorn") && document.fonts.check("16px Hanken Grotesk"))'), 'self-hosted Newsreader, Vollkorn and Hanken Grotesk are loaded');
-  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v16"))'), 'service worker cache is sm-v16 (includes fonts)');
+  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v17"))'), 'service worker cache is sm-v17 (includes fonts)');
   ok(errors.length === 0, 'no JS errors/console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(fails ? `\n${fails} FAILED` : '\nAll e2e checks passed');
   ws.close(); ch.kill(); await sleep(300); try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}

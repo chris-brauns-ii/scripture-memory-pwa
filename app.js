@@ -42,7 +42,7 @@
   // ---------- debug log (on-device, IndexedDB) ----------
   // One record per recite attempt, written at the same moments the existing results log is. Recording never touches grading,
   // scheduling or the UI: every write is asynchronous, queued and failure-tolerant.
-  var APP_VERSION = 'sm-v16';
+  var APP_VERSION = 'sm-v17';
   var SESSION_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   var VOICE_RMS = 0.02;
   var clipState = { off: false, reason: '' };   // set when a recorder failure turned clip capture off for this session
@@ -309,9 +309,13 @@
     return cards.filter(function (c) { return S.isLongTermReview(c, t, cfg); });
   }
   function pickEndlessNext() {
-    var r = S.pickEndless(cards, study.endlessSeen || [], study.lastCardId, today(), schedCfg());
-    if (r.resetSeen) study.endlessSeen = [];
-    return r.card;
+    return S.nextEndless(cards, study.lastCardId, today(), schedCfg());
+  }
+  /** Remember where Endless should pick up next time. Survives reloads; does not touch due dates. */
+  function bookmarkEndless(cardId, finished) {
+    if (!cardId) return;
+    var id = finished ? ((S.nextEndless(cards, cardId, today(), schedCfg()) || {}).id) : cardId;
+    if (id) Store.saveEndlessResume(id, isDemo());
   }
 
   function pickNext() {
@@ -355,6 +359,7 @@
     var next = pickNext();
     resetCardUi();
     study.cardId = next ? next.id : null;
+    if (study.endless && study.cardId) bookmarkEndless(study.cardId, false);
     if (!next) {
       study.inSession = false; study.paused = false; study.typed = false; study.idleRetries = 0;
       if (study.note) { toast(study.note, 3500); study.note = ''; clearTimeout(study.noteTimer); }
@@ -694,19 +699,27 @@
     study.cardId = null;
     study.lastCardId = null;
     study.msg = '';
-    var next = pickEndlessNext();
+    var pool = S.endlessPool(cards, today(), schedCfg());
+    var resumeId = Store.loadEndlessResume(isDemo());
+    var next = resumeId ? cardById(resumeId) : null;
+    if (!next || !S.isLongTermReview(next, today(), schedCfg())) next = pool[0] || null;
     if (!next) { study.endless = false; toast('No long-term verses to review.'); return; }
+    var resuming = !!(resumeId && next.id === resumeId && pool[0] && pool[0].id !== next.id);
     study.cardId = next.id;
+    bookmarkEndless(next.id, false);
     resetCardUi();
     study.inSession = true;
     study.marks = []; study.paused = false; study.idleRetries = 0;
     tab = 'study';
     setTab();
     window.scrollTo(0, 0);
+    if (resuming) note('Resuming at ' + next.ref, 2800);
     if (settings.autoListen && canListen()) startListening();
   }
   function stopEndless() {
     if (study.sess) { study.sess.cancel(); study.sess = null; }
+    var cur = study.cardId, hadResult = !!study.result;
+    bookmarkEndless(cur, hadResult);
     settlePending(); Speech.releaseStream();
     study.paused = false; study.typed = false;
     study.endless = false;
@@ -1396,6 +1409,7 @@
     Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) { var on = b.getAttribute('data-tab') === tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     if (tab !== 'study') {
       if (study.sess) { study.sess.cancel(); study.sess = null; if (study.mode === 'listening') study.mode = 'idle'; }
+      if (study.endless) bookmarkEndless(study.cardId, !!study.result);
       if (study.result && !study.result.committed) { settlePending(); study.mode = 'idle'; }
       Speech.releaseStream(); clearTimeout(study.timer); study.inSession = false; study.paused = false;
       if (study.endless) { study.endless = false; study.endlessSeen = []; study.cardId = null; study.correction = null; study.result = null; study.mode = 'idle'; }
@@ -1435,10 +1449,11 @@
     state: function () { return { cards: cards, log: log, study: study, settings: settings, demo: isDemo() }; },
     // 'study' opens the focused recite session for the current card; goToday() shows the Today screen instead
     setTab: function (t) { tab = t; if (t === 'study') study.inSession = true; setTab(); },
-    goToday: function () { if (study.endless) { study.endless = false; study.endlessSeen = []; study.cardId = null; } tab = 'study'; study.inSession = false; study.mode = 'idle'; study.result = null; setTab(); },
+    goToday: function () { if (study.endless) { bookmarkEndless(study.cardId, !!study.result); study.endless = false; study.endlessSeen = []; study.cardId = null; } tab = 'study'; study.inSession = false; study.mode = 'idle'; study.result = null; setTab(); },
     nextPressed: nextPressed, toggleOverride: toggleOverride,
     setDemoMode: setDemoMode, playGradeSound: playGradeSound,
     startEndless: startEndless, stopEndless: stopEndless,
+    endlessResume: function () { return Store.loadEndlessResume(isDemo()); },
     debug: {
       clipState: clipState, version: APP_VERSION, lastError: function () { return DebugLog.lastError(); },
       buildExport: function () { return DebugLog.buildExport(exportMeta()); },

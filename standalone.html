@@ -1787,6 +1787,30 @@ body.in-session #view { padding: 0; }
     return { card: unseen[0], cycled: cycled, resetSeen: cycled };
   }
 
+  function compareEndless(a, b) {
+    var la = a.lastAttempt || a.memorized || '';
+    var lb = b.lastAttempt || b.memorized || '';
+    if (la !== lb) return la < lb ? -1 : 1;
+    return (a.ref || '').localeCompare(b.ref || '');
+  }
+  /** Long-term review cards in endless order (least-recent first, then ref). Does not mutate cards. */
+  function endlessPool(cards, todayStr, cfg) {
+    return (cards || []).filter(function (c) { return isLongTermReview(c, todayStr, cfg); }).sort(compareEndless);
+  }
+  /**
+   * Next card after `afterId` in the endless ring, wrapping to the first at the end.
+   * If afterId is missing or no longer in the pool, returns the first card. Does not mutate cards or due dates.
+   */
+  function nextEndless(cards, afterId, todayStr, cfg) {
+    var pool = endlessPool(cards, todayStr, cfg);
+    if (!pool.length) return null;
+    if (!afterId) return pool[0];
+    var i, k = -1;
+    for (i = 0; i < pool.length; i++) if (pool[i].id === afterId) { k = i; break; }
+    if (k < 0) return pool[0];
+    return pool[(k + 1) % pool.length];
+  }
+
   return {
     BLOCK_TARGETS: BLOCK_TARGETS, DEMO_BLOCK_TARGETS: DEMO_BLOCK_TARGETS,
     DEMO_CORRECT_REPEATS: DEMO_CORRECT_REPEATS, DEMO_SEED_VERSION: DEMO_SEED_VERSION,
@@ -1799,7 +1823,7 @@ body.in-session #view { padding: 0; }
     describe: describe, demoSpread: demoSpread, verseNum: verseNum,
     normRef: normRef, libraryId: libraryId, parseMemorized: parseMemorized, staggerDue: staggerDue,
     isPlaceholderSeed: isPlaceholderSeed, makeLibraryCard: makeLibraryCard, migrateLibrary: migrateLibrary,
-    isLongTermReview: isLongTermReview, pickEndless: pickEndless
+    isLongTermReview: isLongTermReview, pickEndless: pickEndless, endlessPool: endlessPool, nextEndless: nextEndless
   };
 });
 
@@ -3442,7 +3466,8 @@ window.LIBRARY_VERSES = [
   'use strict';
   var K = {
     cards: 'sm.cards', log: 'sm.log', settings: 'sm.settings',
-    demoCards: 'sm.demo.cards', demoLog: 'sm.demo.log'
+    demoCards: 'sm.demo.cards', demoLog: 'sm.demo.log',
+    endlessResume: 'sm.endless.resume', demoEndlessResume: 'sm.demo.endless.resume'
   };
   var mem = {};
   function get(k, dflt) {
@@ -3453,7 +3478,7 @@ window.LIBRARY_VERSES = [
     mem[k] = v;
     try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; }
   }
-  function keys(demo) { return demo ? { cards: K.demoCards, log: K.demoLog } : { cards: K.cards, log: K.log }; }
+  function keys(demo) { return demo ? { cards: K.demoCards, log: K.demoLog, endlessResume: K.demoEndlessResume } : { cards: K.cards, log: K.log, endlessResume: K.endlessResume }; }
   var DEFAULTS = {
     simMin: 0.6, lenMin: 0.75, lenMax: 1.25,       // block-phase loose grading
     silenceMs: 1500, lang: 'en-US',
@@ -3471,6 +3496,8 @@ window.LIBRARY_VERSES = [
     saveCards: function (c, demo) { return set(keys(demo).cards, c); },
     loadLog: function (demo) { return get(keys(demo).log, []); },
     saveLog: function (l, demo) { return set(keys(demo).log, l); },
+    loadEndlessResume: function (demo) { return get(keys(demo).endlessResume, null); },
+    saveEndlessResume: function (id, demo) { return set(keys(demo).endlessResume, id); },
     loadSettings: function () { return Object.assign({}, DEFAULTS, get(K.settings, {})); },
     saveSettings: function (s) { return set(K.settings, s); },
     clearAll: function () {
@@ -3478,7 +3505,7 @@ window.LIBRARY_VERSES = [
       try { localStorage.removeItem('sm.debug.fallback'); } catch (e) {}
     },
     clearDemo: function () {
-      [K.demoCards, K.demoLog].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} delete mem[k]; });
+      [K.demoCards, K.demoLog, K.demoEndlessResume].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} delete mem[k]; });
     }
   };
 })(typeof self !== 'undefined' ? self : this);
@@ -4151,7 +4178,7 @@ window.LIBRARY_VERSES = [
   // ---------- debug log (on-device, IndexedDB) ----------
   // One record per recite attempt, written at the same moments the existing results log is. Recording never touches grading,
   // scheduling or the UI: every write is asynchronous, queued and failure-tolerant.
-  var APP_VERSION = 'sm-v16';
+  var APP_VERSION = 'sm-v17';
   var SESSION_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   var VOICE_RMS = 0.02;
   var clipState = { off: false, reason: '' };   // set when a recorder failure turned clip capture off for this session
@@ -4418,9 +4445,13 @@ window.LIBRARY_VERSES = [
     return cards.filter(function (c) { return S.isLongTermReview(c, t, cfg); });
   }
   function pickEndlessNext() {
-    var r = S.pickEndless(cards, study.endlessSeen || [], study.lastCardId, today(), schedCfg());
-    if (r.resetSeen) study.endlessSeen = [];
-    return r.card;
+    return S.nextEndless(cards, study.lastCardId, today(), schedCfg());
+  }
+  /** Remember where Endless should pick up next time. Survives reloads; does not touch due dates. */
+  function bookmarkEndless(cardId, finished) {
+    if (!cardId) return;
+    var id = finished ? ((S.nextEndless(cards, cardId, today(), schedCfg()) || {}).id) : cardId;
+    if (id) Store.saveEndlessResume(id, isDemo());
   }
 
   function pickNext() {
@@ -4464,6 +4495,7 @@ window.LIBRARY_VERSES = [
     var next = pickNext();
     resetCardUi();
     study.cardId = next ? next.id : null;
+    if (study.endless && study.cardId) bookmarkEndless(study.cardId, false);
     if (!next) {
       study.inSession = false; study.paused = false; study.typed = false; study.idleRetries = 0;
       if (study.note) { toast(study.note, 3500); study.note = ''; clearTimeout(study.noteTimer); }
@@ -4803,19 +4835,27 @@ window.LIBRARY_VERSES = [
     study.cardId = null;
     study.lastCardId = null;
     study.msg = '';
-    var next = pickEndlessNext();
+    var pool = S.endlessPool(cards, today(), schedCfg());
+    var resumeId = Store.loadEndlessResume(isDemo());
+    var next = resumeId ? cardById(resumeId) : null;
+    if (!next || !S.isLongTermReview(next, today(), schedCfg())) next = pool[0] || null;
     if (!next) { study.endless = false; toast('No long-term verses to review.'); return; }
+    var resuming = !!(resumeId && next.id === resumeId && pool[0] && pool[0].id !== next.id);
     study.cardId = next.id;
+    bookmarkEndless(next.id, false);
     resetCardUi();
     study.inSession = true;
     study.marks = []; study.paused = false; study.idleRetries = 0;
     tab = 'study';
     setTab();
     window.scrollTo(0, 0);
+    if (resuming) note('Resuming at ' + next.ref, 2800);
     if (settings.autoListen && canListen()) startListening();
   }
   function stopEndless() {
     if (study.sess) { study.sess.cancel(); study.sess = null; }
+    var cur = study.cardId, hadResult = !!study.result;
+    bookmarkEndless(cur, hadResult);
     settlePending(); Speech.releaseStream();
     study.paused = false; study.typed = false;
     study.endless = false;
@@ -5505,6 +5545,7 @@ window.LIBRARY_VERSES = [
     Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) { var on = b.getAttribute('data-tab') === tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     if (tab !== 'study') {
       if (study.sess) { study.sess.cancel(); study.sess = null; if (study.mode === 'listening') study.mode = 'idle'; }
+      if (study.endless) bookmarkEndless(study.cardId, !!study.result);
       if (study.result && !study.result.committed) { settlePending(); study.mode = 'idle'; }
       Speech.releaseStream(); clearTimeout(study.timer); study.inSession = false; study.paused = false;
       if (study.endless) { study.endless = false; study.endlessSeen = []; study.cardId = null; study.correction = null; study.result = null; study.mode = 'idle'; }
@@ -5544,10 +5585,11 @@ window.LIBRARY_VERSES = [
     state: function () { return { cards: cards, log: log, study: study, settings: settings, demo: isDemo() }; },
     // 'study' opens the focused recite session for the current card; goToday() shows the Today screen instead
     setTab: function (t) { tab = t; if (t === 'study') study.inSession = true; setTab(); },
-    goToday: function () { if (study.endless) { study.endless = false; study.endlessSeen = []; study.cardId = null; } tab = 'study'; study.inSession = false; study.mode = 'idle'; study.result = null; setTab(); },
+    goToday: function () { if (study.endless) { bookmarkEndless(study.cardId, !!study.result); study.endless = false; study.endlessSeen = []; study.cardId = null; } tab = 'study'; study.inSession = false; study.mode = 'idle'; study.result = null; setTab(); },
     nextPressed: nextPressed, toggleOverride: toggleOverride,
     setDemoMode: setDemoMode, playGradeSound: playGradeSound,
     startEndless: startEndless, stopEndless: stopEndless,
+    endlessResume: function () { return Store.loadEndlessResume(isDemo()); },
     debug: {
       clipState: clipState, version: APP_VERSION, lastError: function () { return DebugLog.lastError(); },
       buildExport: function () { return DebugLog.buildExport(exportMeta()); },

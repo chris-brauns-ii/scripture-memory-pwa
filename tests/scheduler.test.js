@@ -250,3 +250,29 @@ test('pickEndless: least-recent first, no repeats until a full cycle, due dates 
   assert.deepEqual(cards.map(x => ({ id: x.id, due: x.due, lastAttempt: x.lastAttempt, phase: x.phase, pending: x.pendingCorrection || null })), snap);
   assert.equal(S.pickEndless([daily, block], [], null, T0).card, null);
 });
+
+test('nextEndless: starts at the least-recent, walks the ring, wraps, skips missing ids, leaves dues alone', () => {
+  function lt(id, last, ref) {
+    return Object.assign(S.makeCard({ id: id, ref: ref || ('Book 1:' + id), text: 'text ' + id }, T0), {
+      phase: 'review', reviewStart: S.addDays(T0, -2000), due: '2027-03-01', lastAttempt: last, memorized: last
+    });
+  }
+  const c = lt('c', '2019-01-01');
+  const a = lt('a', '2020-01-01');
+  const b = lt('b', '2021-01-01');
+  const daily = Object.assign(S.makeCard({ id: 'd', ref: 'Daily 1:1', text: 'd' }, T0), {
+    phase: 'review', reviewStart: T0, due: T0, lastAttempt: '2000-01-01'
+  });
+  const cards = [a, b, c, daily];
+  const snap = JSON.stringify(cards.map(x => ({ id: x.id, due: x.due, lastAttempt: x.lastAttempt })));
+  const pool = S.endlessPool(cards, T0);
+  assert.deepEqual(pool.map(x => x.id), ['c', 'a', 'b']);
+  assert.equal(S.nextEndless(cards, null, T0).id, 'c');
+  assert.equal(S.nextEndless(cards, 'c', T0).id, 'a');
+  assert.equal(S.nextEndless(cards, 'a', T0).id, 'b');
+  assert.equal(S.nextEndless(cards, 'b', T0).id, 'c', 'wraps around to the first card');
+  assert.equal(S.nextEndless(cards, 'gone', T0).id, 'c', 'a missing bookmark falls back to the first card');
+  assert.equal(S.nextEndless([daily], null, T0), null, 'daily-stage cards are not in the endless pool');
+  assert.equal(JSON.stringify(cards.map(x => ({ id: x.id, due: x.due, lastAttempt: x.lastAttempt }))), snap);
+});
+

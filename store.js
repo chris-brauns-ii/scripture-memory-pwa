@@ -4,7 +4,8 @@
   'use strict';
   var K = {
     cards: 'sm.cards', log: 'sm.log', settings: 'sm.settings',
-    demoCards: 'sm.demo.cards', demoLog: 'sm.demo.log'
+    demoCards: 'sm.demo.cards', demoLog: 'sm.demo.log',
+    endlessResume: 'sm.endless.resume', demoEndlessResume: 'sm.demo.endless.resume'
   };
   var mem = {};
   function get(k, dflt) {
@@ -15,7 +16,7 @@
     mem[k] = v;
     try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; }
   }
-  function keys(demo) { return demo ? { cards: K.demoCards, log: K.demoLog } : { cards: K.cards, log: K.log }; }
+  function keys(demo) { return demo ? { cards: K.demoCards, log: K.demoLog, endlessResume: K.demoEndlessResume } : { cards: K.cards, log: K.log, endlessResume: K.endlessResume }; }
   var DEFAULTS = {
     simMin: 0.6, lenMin: 0.75, lenMax: 1.25,       // block-phase loose grading
     silenceMs: 1500, lang: 'en-US',
@@ -33,6 +34,8 @@
     saveCards: function (c, demo) { return set(keys(demo).cards, c); },
     loadLog: function (demo) { return get(keys(demo).log, []); },
     saveLog: function (l, demo) { return set(keys(demo).log, l); },
+    loadEndlessResume: function (demo) { return get(keys(demo).endlessResume, null); },
+    saveEndlessResume: function (id, demo) { return set(keys(demo).endlessResume, id); },
     loadSettings: function () { return Object.assign({}, DEFAULTS, get(K.settings, {})); },
     saveSettings: function (s) { return set(K.settings, s); },
     clearAll: function () {
@@ -40,7 +43,7 @@
       try { localStorage.removeItem('sm.debug.fallback'); } catch (e) {}
     },
     clearDemo: function () {
-      [K.demoCards, K.demoLog].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} delete mem[k]; });
+      [K.demoCards, K.demoLog, K.demoEndlessResume].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} delete mem[k]; });
     }
   };
 })(typeof self !== 'undefined' ? self : this);

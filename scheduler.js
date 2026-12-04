@@ -233,14 +233,121 @@
     });
   }
 
+  var LIBRARY_IMPORT_VERSION = 1;
+  var LIBRARY_REVIEW_PERIOD = 120; // lifetime interval: stagger imports across this many days
+  var REF_ABBR = [
+    ['1 John', '1 John'], ['2 Corinthians', '2 Corinthians'], ['1 Corinthians', '1 Corinthians'],
+    ['2 Timothy', '2 Timothy'], ['1 Timothy', '1 Timothy'], ['2 Samuel', '2 Samuel'],
+    ['2 Kings', '2 Kings'], ['Philemon', 'Philemon'], ['Philippians', 'Philippians'],
+    ['Proverbs', 'Proverbs'], ['Romans', 'Romans'], ['Colossians', 'Colossians'],
+    ['Galatians', 'Galatians'], ['Ephesians', 'Ephesians'], ['Matthew', 'Matthew'],
+    ['Psalms', 'Psalm'], ['Psalm', 'Psalm'], ['Isaiah', 'Isaiah'], ['Hebrews', 'Hebrews'],
+    ['Exodus', 'Exodus'], ['Genesis', 'Genesis'], ['Ezekiel', 'Ezekiel'],
+    ['Revelation', 'Revelation'], ['Titus', 'Titus'], ['John', 'John'],
+    ['Mark', 'Mark'], ['Luke', 'Luke'], ['Acts', 'Acts'], ['Job', 'Job'],
+    ['Habakkuk', 'Habakkuk'], ['2 Cor', '2 Corinthians'], ['1 Cor', '1 Corinthians'],
+    ['2 Tim', '2 Timothy'], ['1 Tim', '1 Timothy'], ['2 Sam', '2 Samuel'],
+    ['Phil', 'Philippians'], ['Prov', 'Proverbs'], ['Rom', 'Romans'],
+    ['Col', 'Colossians'], ['Gal', 'Galatians'], ['Eph', 'Ephesians'],
+    ['Matt', 'Matthew'], ['Ps', 'Psalm'], ['Isa', 'Isaiah'], ['Heb', 'Hebrews'],
+    ['Exod', 'Exodus'], ['Gen', 'Genesis'], ['Ezek', 'Ezekiel'], ['Rev', 'Revelation']
+  ];
+
+  function escapeRe(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+  function normRef(ref) {
+    var s = String(ref || '').replace(/\s+/g, ' ').trim();
+    var i, a, f, re;
+    for (i = 0; i < REF_ABBR.length; i++) {
+      a = REF_ABBR[i][0]; f = REF_ABBR[i][1];
+      re = new RegExp('^' + escapeRe(a) + '(?=\\s|$)', 'i');
+      if (re.test(s)) { s = f + s.slice(a.length); break; }
+    }
+    s = s.replace(/^Philemon\s+1:(\d+)$/i, 'Philemon $1');
+    return s.toLowerCase();
+  }
+  function libraryId(v) {
+    if (v && v.id) return v.id;
+    return 'lib-' + String(v && v.ref || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  }
+  function parseMemorized(s) {
+    var m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s || '');
+    if (m) return m[3] + '-' + pad(+m[1]) + '-' + pad(+m[2]);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s || '')) return s;
+    return null;
+  }
+  function staggerDue(id, todayStr, period) {
+    period = period || LIBRARY_REVIEW_PERIOD;
+    var h = 2166136261, i;
+    id = String(id || '');
+    for (i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619) >>> 0;
+    return addDays(todayStr, h % period);
+  }
+  function isPlaceholderSeed(card, seedVerses) {
+    if (!card) return false;
+    var seeds = seedVerses || [], i, s;
+    for (i = 0; i < seeds.length; i++) {
+      s = seeds[i];
+      if (s && s.id && s.id === card.id && card.text === s.text) return true;
+    }
+    return false;
+  }
+  function makeLibraryCard(o, todayStr) {
+    var id = libraryId(o);
+    var mem = parseMemorized(o.memorized) || todayStr;
+    var c = makeCard({ id: id, ref: o.ref, text: o.text, translation: o.translation }, mem);
+    c.phase = 'review';
+    c.reviewStart = mem;
+    c.due = staggerDue(id, todayStr, LIBRARY_REVIEW_PERIOD);
+    c.blockDay = 5;
+    c.blockReps = 0;
+    c.blockDate = mem;
+    c.memorized = mem;
+    if (o.cardNumber != null && o.cardNumber !== '') c.cardNumber = String(o.cardNumber);
+    if (o.notes) c.notes = o.notes;
+    return c;
+  }
+  /**
+   * One-time, idempotent import: drop placeholder seed cards (only when they still
+   * match the original seed text) and add any missing library verses as already-
+   * memorized long-term reviews, staggered across the 120-day lifetime interval.
+   * Existing cards with real/custom progress are kept and never duplicated by ref.
+   */
+  function migrateLibrary(cards, library, seedVerses, todayStr) {
+    var next = [], i, c, v, id, key, have = {}, added = 0, removed = 0, changed = false;
+    cards = cards || [];
+    library = library || [];
+    for (i = 0; i < cards.length; i++) {
+      c = cards[i];
+      if (isPlaceholderSeed(c, seedVerses)) { removed++; changed = true; continue; }
+      next.push(c);
+      have[normRef(c.ref)] = true;
+      if (c.id) have['id:' + c.id] = true;
+    }
+    for (i = 0; i < library.length; i++) {
+      v = library[i];
+      key = normRef(v.ref);
+      id = libraryId(v);
+      if (have[key] || have['id:' + id]) continue;
+      next.push(makeLibraryCard(v, todayStr));
+      have[key] = true;
+      have['id:' + id] = true;
+      added++;
+      changed = true;
+    }
+    return { cards: next, changed: changed, added: added, removed: removed };
+  }
+
   return {
     BLOCK_TARGETS: BLOCK_TARGETS, DEMO_BLOCK_TARGETS: DEMO_BLOCK_TARGETS,
     DEMO_CORRECT_REPEATS: DEMO_CORRECT_REPEATS, DEMO_SEED_VERSION: DEMO_SEED_VERSION,
     STAGE_LABELS: STAGE_LABELS, CFG: CFG,
+    LIBRARY_IMPORT_VERSION: LIBRARY_IMPORT_VERSION, LIBRARY_REVIEW_PERIOD: LIBRARY_REVIEW_PERIOD,
     today: today, addDays: addDays, daysBetween: daysBetween,
     stageFor: stageFor, intervalFor: intervalFor, makeCard: makeCard, syncBlock: syncBlock, isDue: isDue,
     blockTarget: blockTarget, blockTotal: blockTotal, recordBlockRep: recordBlockRep, recordReview: recordReview,
     recordCorrection: recordCorrection, toBlock: toBlock, inRecovery: inRecovery,
-    describe: describe, demoSpread: demoSpread, verseNum: verseNum
+    describe: describe, demoSpread: demoSpread, verseNum: verseNum,
+    normRef: normRef, libraryId: libraryId, parseMemorized: parseMemorized, staggerDue: staggerDue,
+    isPlaceholderSeed: isPlaceholderSeed, makeLibraryCard: makeLibraryCard, migrateLibrary: migrateLibrary
   };
 });

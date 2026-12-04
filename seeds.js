@@ -1,4 +1,4 @@
-/* ESV® Bible, © 2001 by Crossway. Personal-use seed text for this prototype. Verified verse-by-verse against esv.org and biblegateway.com (ESV text edition 2025) on 2026-12-03. */
+/* ESV® Bible, © 2001 by Crossway. Personal-use text for the optional Demo-mode walkthrough only. Real-mode uses library-verses.js. Verified verse-by-verse against esv.org and biblegateway.com (ESV text edition 2025) on 2026-12-03. */
 window.SEED_VERSES = [
   {
     "id": "seed-phil2-3",

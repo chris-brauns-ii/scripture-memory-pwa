@@ -129,3 +129,66 @@ test('seed verses: 8 separate ESV cards, Philippians 2:3-10, text verified again
   assert.ok(seeds.every(s => s.translation === 'ESV'));
   assert.deepEqual(seeds, verified);
 });
+
+test('library verses: 195 unique refs with text in the right translation', () => {
+  global.window = {};
+  delete require.cache[require.resolve('../library-verses.js')];
+  require('../library-verses.js');
+  const lib = global.window.LIBRARY_VERSES;
+  assert.equal(lib.length, 195);
+  assert.equal(new Set(lib.map(v => v.ref)).size, 195);
+  assert.ok(lib.every(v => v.text && v.text.length > 20 && v.translation && v.memorized));
+  const niv = lib.filter(v => v.translation === 'NIV').map(v => v.ref).sort();
+  assert.deepEqual(niv, ['1 Corinthians 10:13', '2 Corinthians 5:14', '2 Corinthians 5:15', 'Proverbs 25:28']);
+  const t22 = lib.find(v => v.ref === '2 Timothy 2:22');
+  assert.equal(t22.translation, 'ESV');
+  assert.match(t22.notes, /blank/);
+  const phil = lib.find(v => v.ref === 'Philippians 2:3');
+  assert.equal(phil.memorized, '2014-01-16');
+  assert.equal(phil.cardNumber, '71');
+});
+
+test('normRef unifies abbreviations without confusing Philemon and Philippians', () => {
+  assert.equal(S.normRef('Phil 2:3'), S.normRef('Philippians 2:3'));
+  assert.equal(S.normRef('Ps 67:1'), S.normRef('Psalm 67:1'));
+  assert.equal(S.normRef('2 Cor 5:14'), S.normRef('2 Corinthians 5:14'));
+  assert.equal(S.normRef('Philemon 1:6'), S.normRef('Philemon 6'));
+  assert.notEqual(S.normRef('Philemon 6'), S.normRef('Philippians 6:1'));
+});
+
+test('migrateLibrary removes matching placeholders, adds library verses, stays idempotent, and does not flood today', () => {
+  global.window = {};
+  delete require.cache[require.resolve('../seeds.js')];
+  delete require.cache[require.resolve('../library-verses.js')];
+  require('../seeds.js');
+  require('../library-verses.js');
+  const seeds = global.window.SEED_VERSES;
+  const lib = global.window.LIBRARY_VERSES;
+  const placeholders = seeds.map(s => S.makeCard(s, T0));
+  placeholders[0].blockReps = 4;
+  const first = S.migrateLibrary(placeholders, lib, seeds, T0);
+  assert.equal(first.removed, 8);
+  assert.equal(first.added, 195);
+  assert.equal(first.cards.length, 195);
+  assert.ok(first.cards.every(c => c.phase === 'review'));
+  assert.ok(first.cards.every(c => S.describe(c, T0).stage === 'lifetime'));
+  const offsets = first.cards.map(c => S.daysBetween(T0, c.due));
+  assert.ok(Math.min(...offsets) >= 0 && Math.max(...offsets) <= 119);
+  assert.ok(new Set(offsets).size >= 50, 'dues should be spread across the 120-day window');
+  const due = first.cards.filter(c => S.isDue(c, T0));
+  assert.ok(due.length <= 8, 'due today was ' + due.length);
+  const again = S.migrateLibrary(first.cards, lib, seeds, T0);
+  assert.equal(again.changed, false);
+  assert.equal(again.added, 0);
+  assert.equal(again.removed, 0);
+  const custom = S.makeCard({ id: 'seed-phil2-3', ref: 'Philippians 2:3', text: 'custom wording', translation: 'ESV' }, T0);
+  const withoutPhil = first.cards.filter(c => S.normRef(c.ref) !== S.normRef('Philippians 2:3'));
+  const mixed = S.migrateLibrary(withoutPhil.concat([custom]), lib, seeds, T0);
+  assert.equal(mixed.removed, 0);
+  assert.equal(mixed.cards.filter(c => S.normRef(c.ref) === S.normRef('Philippians 2:3')).length, 1);
+  const user = S.makeCard({ id: 'user-1', ref: 'Rom 3:23', text: 'x', translation: 'ESV' }, T0);
+  const mid = first.cards.filter(c => S.normRef(c.ref) !== S.normRef('Romans 3:23'));
+  const dup = S.migrateLibrary(mid.concat([user]), lib, seeds, T0);
+  assert.equal(dup.cards.filter(c => S.normRef(c.ref) === S.normRef('Romans 3:23')).length, 1);
+  assert.equal(dup.cards.find(c => c.id === 'user-1').text, 'x');
+});

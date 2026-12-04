@@ -42,12 +42,30 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
 
   const V = { 3: 'Do nothing from selfish ambition or conceit, but in humility count others more significant than yourselves.' };
   ok(await ev('document.querySelectorAll("#tabs button").length') === 4, 'tabs rendered');
-  ok(await ev('window.__sm.state().cards.length') === 8, '8 seed cards loaded');
-  ok(await ev('window.__sm.state().cards.every(c=>c.translation==="ESV")'), 'all seeds labelled ESV');
-  ok(/Philippians 2:3/.test(await ev('document.querySelector(".ref").textContent')), 'first card is Philippians 2:3 (big reference shown)');
-  // Today is the home screen; Begin opens the focused recite session.
+  ok(await ev('window.__sm.state().cards.length') === 195, '195 library verses loaded');
+  ok(await ev('window.__sm.state().cards.every(c=>c.phase==="review")'), 'library cards start in long-term review, not New Verses');
+  ok(await ev('!window.__sm.state().cards.some(c=>/^seed-phil2-/.test(c.id))'), 'placeholder Philippians seed ids are gone');
+  ok(await ev('window.__sm.state().cards.filter(c=>c.translation==="NIV").length') === 4, 'four early verses stay NIV');
+  ok(await ev('window.__sm.state().cards.filter(c=>c.translation==="ESV").length') === 191, 'remaining library verses are ESV');
+  ok(await ev('!!window.__sm.state().cards.find(c=>c.ref==="Philippians 2:3" && c.id==="lib-philippians-2-3" && c.memorized==="2014-01-16")'), 'Chris\'s Philippians 2:3 is in the library as a memorized card');
+  const dueToday = await ev('window.__sm.state().cards.filter(c=>Scheduler.isDue(c, Scheduler.today(window.__sm.state().settings.dayOffset||0))).length');
+  ok(dueToday <= 8, 'not flooded: only a few long-term reviews due today (' + dueToday + ')');
   ok(await ev('/New Verses/.test(document.body.innerText) && /Daily/.test(document.body.innerText) && /Long Term/.test(document.body.innerText) && !!document.querySelector(".path")'), 'today: vertical path bar shows New Verses, Daily, Long Term');
+  // Insert a throwaway block-phase card so the 25-rep real-mode flow can still be tested.
+  await ev(`(()=>{
+    const t = Scheduler.today();
+    const c = Scheduler.makeCard({ id:'e2e-block', ref:'E2E 1:1', text:${JSON.stringify('Do nothing from selfish ambition or conceit, but in humility count others more significant than yourselves.')}, translation:'ESV' }, t);
+    const st = window.__sm.state();
+    st.cards.unshift(c);
+    Store.saveCards(st.cards, false);
+    st.study.cardId = 'e2e-block';
+    st.study.lastCardId = null;
+    st.study.inSession = false;
+    window.__sm.goToday();
+  })()`);
+  await sleep(200);
   ok(await ev('!!document.querySelector(".hero .begin")') && !(await ev('document.body.classList.contains("in-session")')), 'today: hero card with Begin, tab bar visible');
+  ok(/E2E 1:1/.test(await ev('document.querySelector(".ref").textContent')), 'block test card is first on Today');
   await ev('document.querySelector(".hero .begin").click()');
   ok(await ev('document.body.classList.contains("in-session")') && !!(await ev('document.querySelector(".btn.mic.orb")')), 'Begin opens the full-screen session with the orb button');
   ok(!(await ev('document.querySelector(".verse") && !document.querySelector(".verse").classList.contains("prompt") && !document.querySelector(".verse").classList.contains("hint")')), 'day-1 block hides the verse text while reciting');
@@ -92,12 +110,12 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(await ev('window.__sm.state().cards[0].blockReps') === 25, 'block: 25 reps reached on day 1');
   ok(/Day 1 complete/.test(await ev('document.body.innerText')), 'block: day-complete toast');
   await sleep(200);
-  ok(await ev('window.__sm.state().study.cardId') !== 'seed-phil2-3', 'block: queue moved on to next card after day complete');
+  ok(await ev('window.__sm.state().study.cardId') !== 'e2e-block', 'block: queue moved on to next card after day complete');
 
   // ---- demo mode via the real Settings UI, then review phase
   // real-mode 25-rep progress must survive entering demo
-  const realReps = await ev('window.__sm.state().cards.find(c=>c.ref==="Philippians 2:3").blockReps');
-  ok(realReps === 25, 'pre-demo: real Phil 2:3 still at 25 reps');
+  const realReps = await ev('window.__sm.state().cards.find(c=>c.id==="e2e-block").blockReps');
+  ok(realReps === 25, 'pre-demo: real e2e block card still at 25 reps');
 
   await ev('window.__sm.setTab("settings")');
   ok(/Demo mode/.test(await ev('document.body.innerText')), 'settings: demo section present');
@@ -120,7 +138,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   // exit demo: real 25-rep progress is still there
   await ev('window.__sm.setDemoMode(false)');
   ok(await ev('window.__sm.state().demo') === false, 'exited demo');
-  ok(await ev('window.__sm.state().cards.find(c=>c.ref==="Philippians 2:3").blockReps') === 25, 'real progress preserved after leaving demo');
+  ok(await ev('window.__sm.state().cards.find(c=>c.id==="e2e-block").blockReps') === 25, 'real progress preserved after leaving demo');
   await ev('window.__sm.setDemoMode(true, true)'); // back into a fresh demo for the review tests
   await sleep(200);
   ok(await ev('window.__sm.state().cards.find(c=>c.id===window.__sm.state().study.cardId).ref') === 'Philippians 2:3', 'demo queue starts at 2:3 and walks the 8 cards in order');
@@ -196,7 +214,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(!(await ev('document.body.classList.contains("in-session")')) && await ev('!!document.querySelector(".hero .begin")'), 'closing the session returns to Today');
   await ev('window.__sm.setDemoMode(false)');
   ok(await ev('document.fonts.ready.then(()=>document.fonts.check("16px Newsreader") && document.fonts.check("16px Vollkorn") && document.fonts.check("16px Hanken Grotesk"))'), 'self-hosted Newsreader, Vollkorn and Hanken Grotesk are loaded');
-  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v9.1"))'), 'service worker cache is sm-v9.1 (includes fonts)');
+  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v10"))'), 'service worker cache is sm-v10 (includes fonts)');
   ok(errors.length === 0, 'no JS errors/console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(fails ? `\n${fails} FAILED` : '\nAll e2e checks passed');
   ws.close(); ch.kill(); await sleep(300); try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}

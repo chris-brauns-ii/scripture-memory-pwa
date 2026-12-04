@@ -13,7 +13,12 @@
       blockTargets: isDemo() ? S.DEMO_BLOCK_TARGETS : S.BLOCK_TARGETS
     });
   }
-  function seedReal(t) { return (window.SEED_VERSES || []).map(function (v) { return S.makeCard(v, t); }); }
+  function seedReal(t) {
+    return S.migrateLibrary([], window.LIBRARY_VERSES || [], window.SEED_VERSES || [], t).cards;
+  }
+  function applyLibraryImport(existing, t) {
+    return S.migrateLibrary(existing || [], window.LIBRARY_VERSES || [], window.SEED_VERSES || [], t);
+  }
   var cards = Store.loadCards(isDemo());
   var log = Store.loadLog(isDemo());
   if (isDemo() && (!cards || !cards.length || settings.demoSeedVersion !== S.DEMO_SEED_VERSION)) {
@@ -21,8 +26,12 @@
     Store.saveCards(cards, true);
     settings.demoSeedVersion = S.DEMO_SEED_VERSION;
     Store.saveSettings(settings);
-  } else if (!isDemo() && (!cards || !cards.length)) {
-    cards = seedReal(today()); Store.saveCards(cards, false);
+  } else if (!isDemo()) {
+    var imported = applyLibraryImport(cards, today());
+    if (!cards || !cards.length || imported.changed) {
+      cards = imported.cards;
+      Store.saveCards(cards, false);
+    }
   }
   var tab = 'study';
   var view = document.getElementById('view');
@@ -51,7 +60,12 @@
       log = Store.loadLog(true);
     } else {
       cards = Store.loadCards(false);
-      if (!cards || !cards.length) { cards = seedReal(S.today(settings.dayOffset || 0)); Store.saveCards(cards, false); }
+      var tReal = S.today(settings.dayOffset || 0);
+      var imported = applyLibraryImport(cards, tReal);
+      if (!cards || !cards.length || imported.changed) {
+        cards = imported.cards;
+        Store.saveCards(cards, false);
+      }
       log = Store.loadLog(false);
     }
     saveSettings();
@@ -729,7 +743,7 @@
     var f = {
       ref: h('input', { placeholder: 'Reference, e.g. Colossians 1:9', value: ec ? ec.ref : '', required: true, 'aria-label': 'Verse reference' }),
       tr: h('input', { placeholder: 'Translation (e.g. ESV, KJV)', value: ec ? ec.translation : '', size: 8, 'aria-label': 'Translation' }),
-      text: h('textarea', { rows: 4, placeholder: 'Paste the verse text here (your own copy; nothing is bundled except the seed verses)', value: ec ? ec.text : '', required: true, 'aria-label': 'Verse text' })
+      text: h('textarea', { rows: 4, placeholder: 'Paste the verse text here (your own copy; respect the translation\'s copyright)', value: ec ? ec.text : '', required: true, 'aria-label': 'Verse text' })
     };
     form.appendChild(h('div', { class: 'two' }, f.ref, f.tr));
     form.appendChild(f.text);
@@ -742,7 +756,10 @@
       var c = S.syncBlock(c0, t, schedCfg()), d = S.describe(c, t, schedCfg()), due = S.isDue(c, t, schedCfg());
       list.appendChild(h('article', { class: 'vrow' },
         h('div', { class: 'vhead' }, h('h3', { class: 'vref' }, c.ref), c.translation ? h('span', { class: 'tr' }, c.translation) : null, due ? h('span', { class: 'due' }, 'Due') : null),
-        h('p', { class: 'vstage' }, d.label, h('span', { class: 'vmeta' }, d.detail.replace(' · ', ', '))),
+        h('p', { class: 'vstage' }, d.label, h('span', { class: 'vmeta' },
+          (c.cardNumber ? 'Card ' + c.cardNumber + '. ' : '') +
+          (c.memorized ? 'Memorized ' + c.memorized + '. ' : '') +
+          d.detail.replace(' · ', ', '))),
         h('p', { class: 'vtext' }, c.text),
         h('div', { class: 'actions row vact' },
           h('button', { class: 'btn', onclick: function () { study.free = true; study.cardId = c.id; study.correction = null; resetCardUi(); study.inSession = true; tab = 'study'; setTab(); } }, 'Practice'),
@@ -894,13 +911,17 @@
         h('button', { class: 'btn', onclick: function () { settings.demoDayOffset = (settings.demoDayOffset || 0) + 60; saveSettings(); syncAll(); renderSettings(); toast('Demo date ' + today()); } }, '+60 days'),
         h('button', { class: 'btn', onclick: function () { settings.demoDayOffset = 0; saveSettings(); renderSettings(); toast('Demo date reset'); } }, 'Reset demo date')));
     }
-    group('Real-mode seeds');
+    group('Memorized library');
+    cur.appendChild(h('p', { class: 'dim small' }, 'Your already-memorized verses are kept in Long Term review. This import only adds missing verses and removes unused placeholder seeds; it does not reset progress you already have.'));
     cur.appendChild(h('div', { class: 'actions row' },
       h('button', { class: 'btn', onclick: function () {
-        if (isDemo()) { toast('Exit demo first to reset your real verses.'); return; }
-        if (!confirm('Reset your real verses to the 8 seed verses, all at day 1? Real progress will be removed (the log is kept).')) return;
-        cards = seedReal(today()); saveCards(); study.cardId = null; toast('Real seeds reset to day 1');
-      } }, 'Reset real seeds to day 1')));
+        if (isDemo()) { toast('Exit demo first to update your real verses.'); return; }
+        if (!confirm('Re-run the library import? Missing verses will be added and placeholder Philippians seeds removed. Progress on verses already in the app is kept.')) return;
+        var imported = applyLibraryImport(cards, today());
+        cards = imported.cards; saveCards(); study.cardId = null;
+        toast(imported.changed ? ('Library updated: ' + imported.added + ' added, ' + imported.removed + ' placeholders removed.') : 'Library already up to date.');
+        renderSettings();
+      } }, 'Re-run library import')));
 
     group('Data');
     cur.appendChild(h('div', { class: 'actions row' }, h('button', { class: 'btn danger', onclick: function () {
@@ -920,7 +941,7 @@
         h('li', null, 'Review miss: due again tomorrow; if the verse was past the daily stage it drops back to the daily stage; the correct repeats are graded strictly but never change the schedule.'),
         h('li', null, 'The verse text is hidden while you recite (including day 1). Use Hint for first letters or the full verse. After a miss, and during failure-recovery repeats, the correct text is shown so you can fix it.'),
         h('li', null, 'Demo mode keeps a separate card deck and log. Turning it on (or Reset, or a demo-version change) reseeds Philippians 2:3–10 into hardcoded stages. Every required count is 1, and finishing a card jumps to the next due card. Audio plays a short chime on pass and a lower tone on fail.'))),
-      h('p', { class: 'dim small' }, 'Seed verses (Philippians 2:3–10) are ESV® Bible text, © 2001 Crossway, included for personal use only — not for redistribution. Add other verses by pasting your own text. English only in v1. All data stays on this device (localStorage).')));
+      h('p', { class: 'dim small' }, 'The memorized library and the optional demo verses use ESV® Bible text, © 2001 Crossway, and four early verses in NIV®, © Biblica, included for personal use only — not for redistribution. Add other verses by pasting your own text. English only in v1. All data stays on this device (localStorage).')));
   }
 
   // ---------- tabs ----------

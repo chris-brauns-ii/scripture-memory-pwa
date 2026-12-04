@@ -23,7 +23,8 @@ drop-in upload; use the folder version for install-to-home-screen and offline su
 | `scheduler.js` | **pure** card state: block tally/days, review taper, fail rules, demo spread |
 | `speech.js` | Web Speech API engine + optional in-browser Whisper (transformers.js from CDN) |
 | `store.js` | localStorage wrapper + default settings |
-| `seeds.js` | 8 seed verses: ESV Philippians 2:3–10, one card each |
+| `library-verses.js` | 195 already-memorized verses (ESV from esv.org, 4 NIV from biblegateway.com) in Long Term review |
+| `seeds.js` | Optional Demo walkthrough only: ESV Philippians 2:3–10 |
 | `sw.js`, `manifest.json`, `icons/` | PWA offline shell + install metadata |
 | `tests/` | `grading.test.js`, `scheduler.test.js` (Node), `e2e-headless.js` (Chrome via CDP) |
 

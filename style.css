@@ -1083,8 +1083,6 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--color-accen
 .tm-stroke { stroke-width: 1.3; }
 .tm-new { color: var(--color-accent); }
 .tm-review { color: var(--color-warn); }
-.tm-fail { color: var(--color-error); opacity: 0.72; }
-.tm-fail .tm-stroke, .tm-fail .tm-ghost { stroke-dasharray: 2.2 1.6; }
 .tm-more {
   align-self: center;
   font-size: var(--text-xs);

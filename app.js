@@ -392,7 +392,7 @@
       logAttempt({ ts: nowIso(), cardId: card.id, ref: card.ref, phase: 'block', transcript: text, grade: g.pass ? 'pass' : 'fail',
         errors: 0, overridden: [], detail: 'day ' + card.blockDay + ' rep ' + out.card.blockReps + '/' + S.blockTarget(out.card, schedCfg()) +
           ' sim ' + g.similarity + ' len ' + g.lengthRatio + (g.reasons.length ? ' (' + g.reasons.join('; ') + ')' : ''), via: via });
-      addMark(g.pass ? 'new' : 'fail');
+      if (g.pass) addMark('new');
       study.hint = 0;
       if (g.pass) {
         study.result = null;
@@ -421,7 +421,6 @@
     study.result = r;
     playGradeSound(d.pass);
     if (d.pass) { commitResult(); r.markIdx = addMark(markKind(card)); }
-    else r.markIdx = addMark('fail');
     renderStudy();
     study.timer = setTimeout(autoAdvance, d.pass ? REVIEW_PASS_HOLD_MS : FAIL_HOLD_MS);
   }
@@ -439,7 +438,7 @@
     if (after) {
       var card = currentCard();
       commitResult();
-      if (r.markIdx != null && study.marks[r.markIdx]) study.marks[r.markIdx].k = markKind(card);
+      r.markIdx = addMark(markKind(card));
       renderStudy();
       study.timer = setTimeout(autoAdvance, REVIEW_PASS_HOLD_MS);
     } else {
@@ -803,13 +802,12 @@
   }
 
   function marksSummary() {
-    var c = { new: 0, review: 0, fail: 0 };
-    study.marks.forEach(function (m) { c[m.k]++; });
+    var c = { new: 0, review: 0 };
+    study.marks.forEach(function (m) { if (c[m.k] != null) c[m.k]++; });
     var parts = [];
     if (c.new) parts.push(c.new + ' new verse' + (c.new === 1 ? '' : 's') + ' correct');
     if (c.review) parts.push(c.review + ' review' + (c.review === 1 ? '' : 's') + ' correct');
-    if (c.fail) parts.push(c.fail + (c.fail === 1 ? ' miss' : ' misses'));
-    return parts.length ? 'This session: ' + parts.join(', ') : 'No attempts yet this session';
+    return parts.length ? 'This session: ' + parts.join(', ') : 'No marks yet this session';
   }
 
   function hash01(i, salt) {
@@ -1230,7 +1228,7 @@
         h('li', null, 'Failed block attempts (wrong verse/length) don’t count toward the tally.'),
         h('li', null, 'Review miss: due again tomorrow; if the verse was past the daily stage it drops back to the daily stage; the correct repeats are graded strictly but never change the schedule.'),
         h('li', null, 'The verse text is hidden while you recite (including day 1). Use Hint for first letters or the full verse. After a review miss the word-diff shows inline for a few seconds; the correct repeats that follow show first letters as a cue.'),
-        h('li', null, 'A session runs itself: Begin starts the mic, every result is a tone plus a mark in the tally row (green new verse, ochre review, outlined miss), and the next verse follows with no taps. Pause holds the mic; Stop ends the session. A miss keeps the usual rule: due tomorrow, then the correct repeats come straight back, hands-free.'),
+        h('li', null, 'A session runs itself: Begin starts the mic, every pass is a tone plus a pencil mark in the tally row (green new verse, ochre review) and the next verse follows with no taps. Misses are not tallied. Pause holds the mic; Stop ends the session. A miss keeps the usual rule: due tomorrow, then the correct repeats come straight back, hands-free.'),
         h('li', null, 'When the day’s queue is done, Endless review keeps serving long-term verses with no cap. Attempts are logged and may count toward a streak day, but they never change due dates, review counts, or day-complete logic. Stop returns you to Today.'),
 
         h('li', null, 'Demo mode keeps a separate card deck and log. Turning it on (or Reset, or a demo-version change) reseeds Philippians 2:3–10 into hardcoded stages. Every required count is 1, and finishing a card jumps to the next due card. Audio plays a short chime on pass and a lower tone on fail.'))),

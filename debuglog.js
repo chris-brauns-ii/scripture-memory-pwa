@@ -123,9 +123,65 @@
     return { deleteRecords: Object.keys(delRec), deleteClips: Object.keys(delClip) };
   }
 
-  // ---------- IndexedDB ----------
-  var dbP = null, queue = Promise.resolve(), addsSincePrune = 0;
+  // ---------- persistence: localStorage fallback first, IndexedDB when it works ----------
+  // The record is always written immediately (fallback is synchronous). The audio clip is attached
+  // afterwards in a separate transaction, so a failed or hanging MediaRecorder / Blob put can never
+  // roll back or delay the attempt record. That was the durability bug in sm-v15.
+  var FALLBACK_KEY = 'sm.debug.fallback';
+  var dbP = null, queue = Promise.resolve(), addsSincePrune = 0, lastErr = null;
+  var memLs = {};
   function supported() { return !!(root.indexedDB); }
+  function lastError() { return lastErr; }
+  function setError(e) {
+    lastErr = e ? String((e && e.message) || e) : null;
+    try { if (lastErr) console.warn('debug log:', lastErr); } catch (x) {}
+  }
+  function lsGet(k) {
+    try { if (typeof localStorage !== 'undefined') return localStorage.getItem(k); } catch (e) {}
+    return memLs[k] != null ? memLs[k] : null;
+  }
+  function lsSet(k, v) {
+    memLs[k] = v;
+    try { if (typeof localStorage !== 'undefined') localStorage.setItem(k, v); return true; } catch (e) { return false; }
+  }
+  function lsDel(k) {
+    delete memLs[k];
+    try { if (typeof localStorage !== 'undefined') localStorage.removeItem(k); } catch (e) {}
+  }
+  function strip(record) {
+    try { return JSON.parse(JSON.stringify(record)); }
+    catch (e) { return { id: record && record.id, ts: record && record.ts, tsMs: record && record.tsMs, notes: ['record could not be cloned: ' + e] }; }
+  }
+  function fallbackLoad() {
+    try { var s = lsGet(FALLBACK_KEY); return s ? JSON.parse(s) : []; } catch (e) { return []; }
+  }
+  function fallbackSave(recs) {
+    var plan = planPrune(recs.map(function (r) { return { id: r.id, ts: r.tsMs || Date.parse(r.ts) || 0, hasClip: false }; }), Date.now());
+    var drop = {}; plan.deleteRecords.forEach(function (id) { drop[id] = true; });
+    recs = recs.filter(function (r) { return !drop[r.id]; });
+    return lsSet(FALLBACK_KEY, JSON.stringify(recs));
+  }
+  function fallbackPut(record) {
+    record = strip(record);
+    var recs = fallbackLoad(), i, found = false;
+    for (i = 0; i < recs.length; i++) if (recs[i].id === record.id) { recs[i] = record; found = true; break; }
+    if (!found) recs.push(record);
+    fallbackSave(recs);
+    return record;
+  }
+  function fallbackClear() { lsDel(FALLBACK_KEY); }
+  function mergeRecords(idb, fb) {
+    var by = {}, out = [];
+    (idb || []).concat(fb || []).forEach(function (r) {
+      if (!r || !r.id) return;
+      if (!by[r.id]) { by[r.id] = r; out.push(r); }
+      else if ((r.tsMs || 0) >= (by[r.id].tsMs || 0)) {
+        var i = out.indexOf(by[r.id]); by[r.id] = r; if (i >= 0) out[i] = r;
+      }
+    });
+    return out;
+  }
+
   function openDb() {
     if (dbP) return dbP;
     dbP = new Promise(function (res, rej) {
@@ -143,82 +199,120 @@
   }
   function req(r) { return new Promise(function (res, rej) { r.onsuccess = function () { res(r.result); }; r.onerror = function () { rej(r.error); }; }); }
   function txDone(tx) { return new Promise(function (res, rej) { tx.oncomplete = res; tx.onerror = function () { rej(tx.error); }; tx.onabort = function () { rej(tx.error || new Error('tx aborted')); }; }); }
-  /** Serialises writes so add -> update -> prune always apply in order; one failure never blocks the next. */
   function enqueue(fn) { var p = queue.then(fn); queue = p.catch(function () {}); return p; }
   function withTimeout(p, ms) { return Promise.race([p, new Promise(function (r) { setTimeout(function () { r(null); }, ms); })]); }
 
-  /** Store an attempt record; `clip` may be a promise of {blob,mime,ms,...}|null. Resolves to the stored record (never rejects). */
-  function add(record, clip) {
-    if (!supported()) return Promise.resolve(null);
-    return enqueue(function () {
-      return withTimeout(Promise.resolve(clip), 5000).catch(function () { return null; }).then(function (c) {
-        if (c && c.blob) {
-          record.clip = Object.assign({}, record.clip || {}, { stored: true, mime: c.mime || c.blob.type || '', bytes: c.blob.size, ms: c.ms == null ? null : c.ms, startOffsetMs: c.startOffsetMs == null ? null : c.startOffsetMs, peakRms: c.peakRms == null ? null : c.peakRms });
-        } else {
-          record.clip = Object.assign({}, record.clip || {}, { stored: false });
-          if (c && c.note) record.clip.status = c.note;
-          else if (/^(recorded|whisper-reused)$/.test(record.clip.status || '')) record.clip.status = 'no audio captured';
-        }
-        return openDb().then(function (db) {
-          var tx = db.transaction(['attempts', 'clips'], 'readwrite');
-          tx.objectStore('attempts').put(record);
-          if (c && c.blob) tx.objectStore('clips').put({ id: record.id, tsMs: record.tsMs, blob: c.blob, mime: record.clip.mime, bytes: c.blob.size });
-          return txDone(tx);
-        }).then(function () {
-          if (++addsSincePrune >= 20) { addsSincePrune = 0; return pruneNow(); }
-        }).then(function () { return record; });
-      });
-    }).catch(function (e) { try { console.warn('debug log write failed', e); } catch (x) {} return null; });
+  function putRecordIdb(record) {
+    return openDb().then(function (db) {
+      var tx = db.transaction('attempts', 'readwrite');
+      tx.objectStore('attempts').put(record);
+      return txDone(tx);
+    });
   }
-  /** patch: object (shallow-merged) or function(record) -> mutates it. */
+  function putClipIdb(id, c, tsMs) {
+    return openDb().then(function (db) {
+      var tx = db.transaction('clips', 'readwrite');
+      tx.objectStore('clips').put({ id: id, tsMs: tsMs, blob: c.blob, mime: c.mime || c.blob.type || '', bytes: c.blob.size });
+      return txDone(tx);
+    });
+  }
+  function applyClipMeta(record, c) {
+    if (c && c.blob) {
+      record.clip = Object.assign({}, record.clip || {}, { stored: true, mime: c.mime || c.blob.type || '', bytes: c.blob.size, ms: c.ms == null ? null : c.ms, startOffsetMs: c.startOffsetMs == null ? null : c.startOffsetMs, peakRms: c.peakRms == null ? null : c.peakRms });
+    } else {
+      record.clip = Object.assign({}, record.clip || {}, { stored: false });
+      if (c && c.note) record.clip.status = c.note;
+      else if (/^(recorded|whisper-reused)$/.test(record.clip.status || '')) record.clip.status = 'no audio captured';
+    }
+    return record;
+  }
+
+  /** Store an attempt record immediately; attach `clip` (a value or promise) afterwards, never blocking the record. Never rejects. */
+  function add(record, clip) {
+    record = fallbackPut(record);
+    if (!supported()) return Promise.resolve(record);
+    return enqueue(function () {
+      return putRecordIdb(record).then(function () {
+        if (clip == null) { applyClipMeta(record, null); fallbackPut(record); return putRecordIdb(record).then(function () { return record; }); }
+        return withTimeout(Promise.resolve(clip), 5000).catch(function () { return null; }).then(function (c) {
+          applyClipMeta(record, c);
+          var write = Promise.resolve();
+          if (c && c.blob) {
+            write = putClipIdb(record.id, c, record.tsMs).catch(function (e) {
+              setError('clip could not be saved: ' + ((e && e.message) || e));
+              record.clip.stored = false;
+              record.clip.status = lastErr;
+              record.notes = (record.notes || []).concat(lastErr);
+            });
+          }
+          return write.then(function () { fallbackPut(record); return putRecordIdb(record).then(function () { return record; }); });
+        });
+      }).then(function (r) {
+        if (++addsSincePrune >= 20) { addsSincePrune = 0; return pruneNow().then(function () { return r; }); }
+        return r;
+      });
+    }).catch(function (e) { setError('debug log write failed: ' + ((e && e.message) || e)); return record; });
+  }
+  /** patch: object (shallow-merged) or function(record) -> mutates a clone. Updates fallback immediately. */
   function update(id, patch) {
-    if (!supported()) return Promise.resolve(null);
+    function apply(rec) {
+      if (!rec) return null;
+      rec = strip(rec);
+      if (typeof patch === 'function') patch(rec); else Object.assign(rec, patch);
+      return strip(rec);
+    }
+    var cur = fallbackLoad().filter(function (r) { return r.id === id; })[0];
+    var next = apply(cur);
+    if (next) fallbackPut(next);
+    if (!supported()) return Promise.resolve(next);
     return enqueue(function () {
       return openDb().then(function (db) {
         var tx = db.transaction('attempts', 'readwrite'), st = tx.objectStore('attempts');
         return req(st.get(id)).then(function (rec) {
-          if (!rec) return null;
-          if (typeof patch === 'function') patch(rec); else Object.assign(rec, patch);
-          st.put(rec);
-          return txDone(tx).then(function () { return rec; });
+          var out = apply(rec || next);
+          if (!out) return null;
+          st.put(out);
+          return txDone(tx).then(function () { fallbackPut(out); return out; });
         });
       });
-    }).catch(function () { return null; });
+    }).catch(function (e) { setError('debug log update failed: ' + ((e && e.message) || e)); return next; });
   }
   function allRecords(db) { return req(db.transaction('attempts').objectStore('attempts').getAll()); }
   function pruneNow(limits, now) {
-    return openDb().then(function (db) {
-      return allRecords(db).then(function (recs) {
-        var plan = planPrune(recs.map(function (r) { return { id: r.id, ts: r.tsMs, hasClip: !!(r.clip && r.clip.stored) }; }), now || Date.now(), limits);
-        if (!plan.deleteRecords.length && !plan.deleteClips.length) return plan;
+    return Promise.resolve(supported() ? openDb().then(allRecords).catch(function () { return []; }) : []).then(function (idb) {
+      var recs = mergeRecords(idb, fallbackLoad());
+      var plan = planPrune(recs.map(function (r) { return { id: r.id, ts: r.tsMs, hasClip: !!(r.clip && r.clip.stored) }; }), now || Date.now(), limits);
+      recs.forEach(function (r) {
+        if (plan.deleteClips.indexOf(r.id) >= 0 && plan.deleteRecords.indexOf(r.id) < 0) r.clip = Object.assign({}, r.clip, { stored: false, pruned: true });
+      });
+      var keep = recs.filter(function (r) { return plan.deleteRecords.indexOf(r.id) < 0; });
+      fallbackSave(keep);
+      if (!supported() || (!plan.deleteRecords.length && !plan.deleteClips.length)) return plan;
+      return openDb().then(function (db) {
         var tx = db.transaction(['attempts', 'clips'], 'readwrite'), a = tx.objectStore('attempts'), c = tx.objectStore('clips');
-        var gone = {}; plan.deleteRecords.forEach(function (id) { gone[id] = true; a.delete(id); });
+        plan.deleteRecords.forEach(function (id) { a.delete(id); c.delete(id); });
         plan.deleteClips.forEach(function (id) {
-          c.delete(id);
-          if (!gone[id]) { var r = recs.filter(function (x) { return x.id === id; })[0]; if (r) { r.clip = Object.assign({}, r.clip, { stored: false, pruned: true }); a.put(r); } }
+          if (plan.deleteRecords.indexOf(id) < 0) {
+            c.delete(id);
+            var r = keep.filter(function (x) { return x.id === id; })[0];
+            if (r) a.put(r);
+          }
         });
         return txDone(tx).then(function () { return plan; });
       });
     });
   }
-  function prune(limits, now) { return supported() ? enqueue(function () { return pruneNow(limits, now); }).catch(function () { return null; }) : Promise.resolve(null); }
+  function prune(limits, now) { return enqueue(function () { return pruneNow(limits, now); }).catch(function (e) { setError(e); return null; }); }
   function stats() {
-    if (!supported()) return Promise.resolve({ supported: false, attempts: 0, clips: 0, bytes: 0 });
-    return enqueue(function () {
-      return openDb().then(function (db) {
-        return allRecords(db).then(function (recs) {
-          var tx = db.transaction('clips'), cs = tx.objectStore('clips'), bytes = 0, clips = 0;
-          recs.forEach(function (r) { bytes += JSON.stringify(r).length; });
-          return new Promise(function (res, rej) {
-            var cur = cs.openCursor();
-            cur.onsuccess = function () { var c = cur.result; if (c) { clips++; bytes += c.value.bytes || (c.value.blob && c.value.blob.size) || 0; c.continue(); } else res({ supported: true, attempts: recs.length, clips: clips, bytes: bytes }); };
-            cur.onerror = function () { rej(cur.error); };
-          });
-        });
-      });
-    }).catch(function () { return { supported: true, attempts: 0, clips: 0, bytes: 0, error: true }; });
+    return readAll().then(function (all) {
+      var bytes = 0, clips = all.clips.length;
+      all.records.forEach(function (r) { try { bytes += JSON.stringify(r).length; } catch (e) {} });
+      all.clips.forEach(function (c) { bytes += c.bytes || (c.blob && c.blob.size) || 0; });
+      return { supported: supported(), attempts: all.records.length, clips: clips, bytes: bytes, lastError: lastErr };
+    }).catch(function (e) { return { supported: supported(), attempts: fallbackLoad().length, clips: 0, bytes: 0, error: true, lastError: String(e && e.message || e) }; });
   }
   function clearAll() {
+    fallbackClear(); lastErr = null;
     if (!supported()) return Promise.resolve();
     return enqueue(function () {
       return openDb().then(function (db) {
@@ -226,26 +320,40 @@
         tx.objectStore('attempts').clear(); tx.objectStore('clips').clear();
         return txDone(tx);
       });
-    }).catch(function () {});
+    }).catch(function (e) { setError(e); });
   }
   function readAll() {
+    var fb = fallbackLoad();
+    if (!supported()) return Promise.resolve({ records: fb, clips: [] });
     return enqueue(function () {
       return openDb().then(function (db) {
         return allRecords(db).then(function (recs) {
-          return req(db.transaction('clips').objectStore('clips').getAll()).then(function (clips) { return { records: recs, clips: clips }; });
+          return req(db.transaction('clips').objectStore('clips').getAll()).then(function (clips) {
+            return { records: mergeRecords(recs, fb), clips: clips || [] };
+          });
         });
       });
-    });
+    }).catch(function (e) { setError(e); return { records: fb, clips: [] }; });
   }
 
-  /** Builds the export zip: attempts.json, attempts.csv, audio/<timestamp>_<ref>.<ext>. Resolves {bytes:Uint8Array, name, files:[names], attempts, clips}. */
+  function resultsToCsv(entries) {
+    var cols = ['timestamp', 'ref', 'phase', 'transcript', 'grade', 'errors', 'overridden', 'detail', 'via', 'id'];
+    return cols.join(',') + '\n' + (entries || []).map(function (e) {
+      return [e.ts, e.ref, e.phase, e.transcript, e.grade, e.errors, (e.overridden || []).join(' | '), e.detail, e.via, e.id].map(csvEscape).join(',');
+    }).join('\n') + '\n';
+  }
+
+  /** Builds the export zip: attempts.json, attempts.csv, optional results-log.*, audio/<timestamp>_<ref>.<ext>. */
   function buildExport(meta) {
+    meta = Object.assign({}, meta || {});
+    var resultsLog = meta.resultsLog || [];
+    delete meta.resultsLog;
     return readAll().then(function (all) {
-      var recs = all.records.sort(function (a, b) { return a.tsMs - b.tsMs; }), clipById = {}, used = {}, files = [], audioFiles = [];
+      var recs = all.records.sort(function (a, b) { return (a.tsMs || 0) - (b.tsMs || 0); }), clipById = {}, used = {}, files = [], audioFiles = [];
       all.clips.forEach(function (c) { clipById[c.id] = c; });
       var chain = Promise.resolve();
       recs = recs.map(function (r) {
-        var out = JSON.parse(JSON.stringify(r)), c = clipById[r.id];
+        var out = strip(r), c = clipById[r.id];
         if (c && c.blob) {
           var fname = clipFileName(r, c.mime || c.blob.type, used);
           out.clip = Object.assign({}, out.clip, { file: fname });
@@ -254,20 +362,26 @@
         return out;
       });
       return chain.then(function () {
-        var info = Object.assign({ exportedAt: new Date().toISOString(), attempts: recs.length, clips: audioFiles.length }, meta || {});
+        var info = Object.assign({ exportedAt: new Date().toISOString(), attempts: recs.length, clips: audioFiles.length }, meta);
         files.push({ name: 'attempts.json', data: JSON.stringify({ export: info, attempts: recs }, null, 2) });
         files.push({ name: 'attempts.csv', data: toCsv(recs) });
+        if (resultsLog && resultsLog.length) {
+          files.push({ name: 'results-log.json', data: JSON.stringify(resultsLog, null, 2) });
+          files.push({ name: 'results-log.csv', data: resultsToCsv(resultsLog) });
+        }
         audioFiles.forEach(function (f) { files.push(f); });
         var when = new Date(), p2 = function (n) { return (n < 10 ? '0' : '') + n; };
         return { bytes: buildZip(files, when), name: 'scripture-memory-debug-' + when.getFullYear() + p2(when.getMonth() + 1) + p2(when.getDate()) + '-' + p2(when.getHours()) + p2(when.getMinutes()) + '.zip',
-          files: files.map(function (f) { return f.name; }), attempts: recs.length, clips: audioFiles.length };
+          files: files.map(function (f) { return f.name; }), attempts: recs.length, clips: audioFiles.length, resultsLog: (resultsLog && resultsLog.length) || 0 };
       });
     });
   }
 
   return {
-    LIMITS: LIMITS, supported: supported, add: add, update: update, prune: prune, stats: stats, clear: clearAll, buildExport: buildExport,
+    LIMITS: LIMITS, FALLBACK_KEY: FALLBACK_KEY, supported: supported, add: add, update: update, prune: prune, stats: stats, clear: clearAll, buildExport: buildExport,
+    lastError: lastError,
     // pure helpers (unit-tested)
-    crc32: crc32, buildZip: buildZip, readZip: readZip, toCsv: toCsv, CSV_COLS: CSV_COLS, planPrune: planPrune, clipFileName: clipFileName, extFor: extFor
+    crc32: crc32, buildZip: buildZip, readZip: readZip, toCsv: toCsv, CSV_COLS: CSV_COLS, planPrune: planPrune, clipFileName: clipFileName, extFor: extFor,
+    fallbackLoad: fallbackLoad, fallbackPut: fallbackPut, fallbackClear: fallbackClear, resultsToCsv: resultsToCsv
   };
 });

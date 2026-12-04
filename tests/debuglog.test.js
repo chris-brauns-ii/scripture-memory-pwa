@@ -81,3 +81,46 @@ test('extFor maps recorder mime types', () => {
   assert.strictEqual(D.extFor('audio/mp4'), 'm4a');
   assert.strictEqual(D.extFor('audio/ogg'), 'ogg');
 });
+
+function rec(id, extra) {
+  return Object.assign({ id, ts: '2026-12-04T18:15:00.000Z', tsMs: Date.parse('2026-12-04T18:15:00.000Z'), ref: 'John 1:1', kind: 'review', transcript: 'in the beginning', decision: { pass: true, why: 'every word matched' }, clip: { status: 'recorded' } }, extra || {});
+}
+
+test('fallback: add writes the record immediately, even without IndexedDB and even if the clip never arrives', async () => {
+  D.fallbackClear();
+  const hanging = new Promise(function () {}); // never resolves
+  const p = D.add(rec('hang1', { kind: 'endless' }), hanging);
+  const ids = D.fallbackLoad().map(r => r.id);
+  assert.deepStrictEqual(ids, ['hang1']);
+  const r = D.fallbackLoad()[0];
+  assert.strictEqual(r.kind, 'endless');
+  assert.strictEqual(r.transcript, 'in the beginning');
+  await p; // add still resolves
+});
+
+test('fallback: update patches the stored record; export includes it and an optional results log', async () => {
+  D.fallbackClear();
+  await D.add(rec('u1'), null);
+  await D.update('u1', function (r) { r.committed = true; r.outcome = 'pass'; });
+  const got = D.fallbackLoad().find(r => r.id === 'u1');
+  assert.strictEqual(got.committed, true);
+  assert.strictEqual(got.outcome, 'pass');
+  const x = await D.buildExport({ appVersion: 'sm-v16', resultsLog: [{ ts: 't', ref: 'John 1:1', phase: 'review', transcript: 'x', grade: 'pass', errors: 0, overridden: [], detail: '', via: 'typed', id: 'u1' }] });
+  const files = D.readZip(x.bytes);
+  const names = files.map(f => f.name);
+  assert.ok(names.includes('attempts.json') && names.includes('attempts.csv') && names.includes('results-log.json') && names.includes('results-log.csv'));
+  const attempts = JSON.parse(new TextDecoder().decode(files.find(f => f.name === 'attempts.json').data)).attempts;
+  assert.strictEqual(attempts.length, 1);
+  assert.strictEqual(attempts[0].id, 'u1');
+  assert.strictEqual(attempts[0].committed, true);
+  const results = JSON.parse(new TextDecoder().decode(files.find(f => f.name === 'results-log.json').data));
+  assert.strictEqual(results[0].id, 'u1');
+  D.fallbackClear();
+});
+
+test('fallback: clear empties the store', async () => {
+  await D.add(rec('c1'), null);
+  assert.ok(D.fallbackLoad().length >= 1);
+  await D.clear();
+  assert.deepStrictEqual(D.fallbackLoad(), []);
+});

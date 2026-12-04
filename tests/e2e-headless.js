@@ -361,7 +361,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(await ev('JSON.stringify(window.__sm.state().cards.map(c=>({id:c.id,due:c.due,lastAttempt:c.lastAttempt||null,reviewCount:c.reviewCount||0,consecutiveFails:c.consecutiveFails||0,phase:c.phase,pending:c.pendingCorrection||null})))') === dueSnap, 'endless: Stop does not touch due dates');
 
 
-  // ================= debug log (sm-v15) =================
+  // ================= debug log (sm-v16) =================
   const pyCheck = (file) => require('node:child_process').execFileSync('python3', ['-c', 'import zipfile,sys,json;z=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;print(json.dumps(z.namelist()))', file]).toString().trim();
   const DBG = 'window.__sm.debug', DL = 'DebugLog';
   const records = async () => JSON.parse(await ev(`${DL}.buildExport({}).then(async x=>JSON.stringify(DebugLog.readZip(x.bytes).filter(f=>f.name==='attempts.json').map(f=>JSON.parse(new TextDecoder().decode(f.data)).attempts)[0]))`));
@@ -377,7 +377,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
     const r0 = real[0];
     const need = ['id', 'ts', 'cardId', 'ref', 'translation', 'kind', 'stage', 'engine', 'refText', 'transcript', 'interim', 'score', 'thresholds', 'decision', 'overrides', 'hint', 'typed', 'durations', 'appVersion', 'userAgent', 'clip', 'session'];
     ok(need.every(k => k in r0), 'debug log: a record has every field (' + need.filter(k => !(k in r0)).join(',') + ' missing)');
-    ok(r0.appVersion === 'sm-v15' && /HeadlessChrome|Chrome/.test(r0.userAgent), 'debug log: app version and user agent are recorded');
+    ok(r0.appVersion === 'sm-v16' && /HeadlessChrome|Chrome/.test(r0.userAgent), 'debug log: app version and user agent are recorded');
     ok(r0.decision.pass === true && r0.thresholds.mode === 'strict' && r0.score.errors === 0 && r0.final && r0.final.pass === true && r0.committed === true, 'debug log: strict decision, thresholds, score and committed outcome recorded');
     ok(r0.interim.length >= 1 && r0.durations.listenMs > 0 && r0.durations.firstResultMs > 0 && r0.durations.timeToResultMs > 0, 'debug log: interim transcripts and listen / result timings recorded');
     ok(r0.clip.stored === true && r0.clip.bytes > 500 && /webm|mp4|ogg/.test(r0.clip.mime) && r0.clip.status === 'recorded', 'debug log: the fake mic clip is linked to the record (' + r0.clip.bytes + ' bytes, ' + r0.clip.mime + ')');
@@ -441,7 +441,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   await sleep(300);
 
   // 4) export: zip has attempts.json, attempts.csv, audio/<timestamp>_<ref>.<ext>; python's zipfile (CRC-checked) opens it
-  const exp = await ev(`DebugLog.buildExport({appVersion:'sm-v15'}).then(x=>({name:x.name,files:x.files,attempts:x.attempts,clips:x.clips,b64:btoa(String.fromCharCode(...x.bytes))}))`);
+  const exp = await ev(`DebugLog.buildExport({appVersion:'sm-v16'}).then(x=>({name:x.name,files:x.files,attempts:x.attempts,clips:x.clips,b64:btoa(String.fromCharCode(...x.bytes))}))`);
   fs.mkdirSync('/tmp/sm-debug-e2e', { recursive: true });
   const zipPath = '/tmp/sm-debug-e2e/' + exp.name;
   fs.writeFileSync(zipPath, Buffer.from(exp.b64, 'base64'));
@@ -535,8 +535,76 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   await ev('window.__fakeSpeech.say = ""'); await ev('window.__sm.state().settings.autoListen=false'); await ev('window.__sm.state().settings.saveClips=true'); await sleep(200);
   await ev('window.__sm.goToday()');
 
+
+  // 8) dedicated review + endless logging, independent of earlier leftover records
+  await ev('DebugLog.clear()');
+  const reIds = await ev(`(()=>{ const sm=window.__sm, t=sm.state(); t.settings.autoListen=false;
+    const today=Scheduler.today(t.settings.dayOffset||0);
+    t.cards.forEach(c=>{ if(c.phase==='review') c.due='2099-12-01'; });
+    const rev=t.cards.filter(c=>c.phase==='review')[0], end=t.cards.filter(c=>c.phase==='review')[1];
+    rev.due=today; end.due=today; Store.saveCards(t.cards,false);
+    t.study.endless=false; t.study.correction=null; t.study.result=null; t.study.mode='idle'; t.study.inSession=true; t.study.hint=0;
+    t.study.cardId=rev.id; sm.setTab('study'); sm.gradeAttempt(rev.text); sm.nextPressed();
+    t.study.endless=true; t.study.cardId=end.id; t.study.mode='idle'; t.study.result=null; sm.gradeAttempt(end.text); sm.nextPressed();
+    return {rev:rev.id, end:end.id};
+  })()`);
+  await sleep(400);
+  {
+    const recs = await records();
+    const r = recs.find(x => x.cardId === reIds.rev), e = recs.find(x => x.cardId === reIds.end);
+    ok(r && r.kind === 'review' && r.committed === true && r.decision.pass === true && r.engine === 'typed', 'debug log: a review attempt writes a committed debug record');
+    ok(e && e.kind === 'endless' && e.committed === true && e.decision.pass === true && /schedule unchanged|endless/.test((e.detail||'') + (e.decision && e.decision.why || '')), 'debug log: an endless attempt writes a committed debug record');
+  }
+
+  // 9) hanging clip: the text record is stored immediately and appears in an export
+  await ev('DebugLog.clear()');
+  const hangIds = await ev(`(()=>{ DebugLog.add({id:'hang1',ts:new Date().toISOString(),tsMs:Date.now(),ref:'John 1:1',kind:'endless',transcript:'in the beginning',decision:{pass:true,why:'t'},clip:{status:'recorded'}}, new Promise(function(){})); return JSON.stringify(DebugLog.fallbackLoad().map(r=>r.id)); })()`);
+  ok(JSON.parse(hangIds).includes('hang1'), 'hanging clip: the record is in the fallback store before the clip arrives');
+  ok((await records()).some(r => r.id === 'hang1'), 'hanging clip: export includes the record without waiting for the clip');
+
+  // 10) a failed clip put must not drop the attempt record
+  await ev('DebugLog.clear()');
+  await ev(`(()=>{ window.__origPut = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function(v){ if(this.name==='clips') throw new Error('forced clip put fail'); return window.__origPut.apply(this, arguments); }; })()`);
+  await ev(`DebugLog.add({id:'clipfail1',ts:new Date().toISOString(),tsMs:Date.now(),ref:'John 1:1',kind:'review',transcript:'in the beginning',decision:{pass:true,why:'t'},clip:{status:'recorded'}}, {blob:new Blob([new Uint8Array(2048)],{type:'audio/webm'}),mime:'audio/webm',ms:500})`);
+  await sleep(400);
+  {
+    const cf = (await records()).find(r => r.id === 'clipfail1');
+    ok(cf && cf.transcript === 'in the beginning' && cf.clip && cf.clip.stored === false, 'clip fail: the attempt record is kept when the clip cannot be stored (' + (cf && JSON.stringify(cf.clip)) + ')');
+  }
+  await ev('IDBObjectStore.prototype.put = window.__origPut');
+
+  // 11) export also includes the Progress results log
+  {
+    const files = await ev('DebugLog.buildExport({resultsLog: window.__sm.state().log}).then(x=>x.files)');
+    ok(files.includes('results-log.json') && files.includes('results-log.csv') && files.includes('attempts.json'), 'export: zip includes results-log.json and results-log.csv alongside attempts.* (' + files.join(', ') + ')');
+  }
+
+  // 12) block-mode noise ("No", "Melbourne") is logged as ignored, not a failed rep
+  await ev(`(()=>{
+    const t = Scheduler.today();
+    const c = Scheduler.makeCard({ id:'e2e-noise', ref:'E2E Noise 1:1', text:${JSON.stringify('Do nothing from selfish ambition or conceit, but in humility count others more significant than yourselves.')}, translation:'ESV' }, t);
+    c.blockReps = 10;
+    const st = window.__sm.state();
+    st.cards.unshift(c); Store.saveCards(st.cards, false);
+    st.settings.autoListen=false; st.study.endless=false; st.study.correction=null; st.study.result=null;
+    st.study.cardId='e2e-noise'; st.study.inSession=true; st.study.mode='idle';
+    window.__sm.setTab('study');
+  })()`);
+  await ev('window.__sm.gradeAttempt("No")');
+  await ev('window.__sm.gradeAttempt("Melbourne")');
+  await sleep(200);
+  ok(await ev('window.__sm.state().cards.find(c=>c.id==="e2e-noise").blockReps') === 10, 'noise: "No" and "Melbourne" do not change the rep count');
+  ok(await ev('window.__sm.state().log.filter(e=>e.cardId==="e2e-noise" && e.grade==="ignored").length') === 2 && await ev('window.__sm.state().log.filter(e=>e.cardId==="e2e-noise" && e.grade==="fail").length') === 0, 'noise: both are logged as ignored, not fail');
+  {
+    const nr = (await records()).filter(r => r.cardId === 'e2e-noise');
+    ok(nr.length === 2 && nr.every(r => r.outcome === 'ignored-noise' && r.decision.pass === null), 'noise: debug records are marked ignored-noise');
+  }
+  await ev(`window.__sm.gradeAttempt(${JSON.stringify('Do nothing from selfish ambition or conceit, but in humility count others more significant than yourselves.')})`);
+  await sleep(200);
+  ok(await ev('window.__sm.state().cards.find(c=>c.id==="e2e-noise").blockReps') === 11, 'noise: a real recitation still counts as a rep');
+
   ok(await ev('document.fonts.ready.then(()=>document.fonts.check("16px Newsreader") && document.fonts.check("16px Vollkorn") && document.fonts.check("16px Hanken Grotesk"))'), 'self-hosted Newsreader, Vollkorn and Hanken Grotesk are loaded');
-  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v15"))'), 'service worker cache is sm-v15 (includes fonts)');
+  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v16"))'), 'service worker cache is sm-v16 (includes fonts)');
   ok(errors.length === 0, 'no JS errors/console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(fails ? `\n${fails} FAILED` : '\nAll e2e checks passed');
   ws.close(); ch.kill(); await sleep(300); try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}

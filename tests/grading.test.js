@@ -97,3 +97,16 @@ test('firstLetterHint keeps punctuation', () => {
 test('cleanPastedText strips verse numbers / footnote marks / whitespace', () => {
   assert.equal(G.cleanPastedText('  3 Do   nothing\n from [a] selfish '), 'Do nothing from selfish');
 });
+
+test('isNoise: transcripts under ~25% of the verse are noise; longer misses are not', () => {
+  const no = G.gradeLoose('No', V);
+  const mel = G.gradeLoose('Melbourne', V);
+  const like = G.gradeLoose('That I know like like like', V);
+  const half = G.gradeLoose('do nothing from selfish ambition or conceit but in humility', V);
+  assert.ok(no.lengthRatio < 0.25 && G.isNoise(no));
+  assert.ok(mel.lengthRatio < 0.25 && G.isNoise(mel));
+  assert.ok(like.lengthRatio > 0.25 && !G.isNoise(like));
+  assert.ok(!G.isNoise(half));
+  assert.ok(!G.isNoise(G.gradeLoose(V, V)));
+  assert.equal(G.isNoise(null), false);
+});

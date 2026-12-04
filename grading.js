@@ -203,10 +203,16 @@
       .trim();
   }
 
+  /** Heard text under ~25% of the verse length is almost certainly stray noise, not a recitation. */
+  function isNoise(grade, minRatio) {
+    minRatio = minRatio == null ? 0.25 : minRatio;
+    return !!(grade && grade.lengthRatio < minRatio);
+  }
+
   return {
     normalize: normalize, normalizeWord: normalizeWord, numberToWords: numberToWords,
     lcsLength: lcsLength, gradeLoose: gradeLoose, diffWords: diffWords,
-    summarize: summarize, gradeStrict: gradeStrict,
+    summarize: summarize, gradeStrict: gradeStrict, isNoise: isNoise,
     firstLetterHint: firstLetterHint, cleanPastedText: cleanPastedText
   };
 });

@@ -37,6 +37,7 @@
     saveSettings: function (s) { return set(K.settings, s); },
     clearAll: function () {
       Object.keys(K).forEach(function (k) { try { localStorage.removeItem(K[k]); } catch (e) {} delete mem[K[k]]; });
+      try { localStorage.removeItem('sm.debug.fallback'); } catch (e) {}
     },
     clearDemo: function () {
       [K.demoCards, K.demoLog].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} delete mem[k]; });

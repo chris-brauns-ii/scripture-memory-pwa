@@ -42,7 +42,7 @@
   // ---------- debug log (on-device, IndexedDB) ----------
   // One record per recite attempt, written at the same moments the existing results log is. Recording never touches grading,
   // scheduling or the UI: every write is asynchronous, queued and failure-tolerant.
-  var APP_VERSION = 'sm-v15';
+  var APP_VERSION = 'sm-v16';
   var SESSION_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   var VOICE_RMS = 0.02;
   var clipState = { off: false, reason: '' };   // set when a recorder failure turned clip capture off for this session
@@ -285,7 +285,7 @@
       if ((e.ts || '') > g.lastTs) { g.lastTs = e.ts; g.ref = e.ref; }
       var day = mdy(new Date(e.ts));
       if (!g.days[day]) { g.days[day] = { date: day, pass: 0, fail: 0, firstTs: e.ts }; g.dayOrder.push(day); }
-      if (e.grade === 'pass') g.days[day].pass++; else g.days[day].fail++;
+      if (e.grade === 'ignored') return; if (e.grade === 'pass') g.days[day].pass++; else g.days[day].fail++;
     });
     order.sort(function (a, b) { return a.lastTs < b.lastTs ? 1 : -1; });
     return order.map(function (g) {
@@ -358,6 +358,7 @@
     if (!next) {
       study.inSession = false; study.paused = false; study.typed = false; study.idleRetries = 0;
       if (study.note) { toast(study.note, 3500); study.note = ''; clearTimeout(study.noteTimer); }
+      if (study.pendingReload) { study.pendingReload = false; location.reload(); }
     }
     if (next && S.inRecovery(next) && !study.correction) {
       study.correction = { needed: next.pendingCorrection.needed, done: next.pendingCorrection.done };
@@ -457,6 +458,20 @@
     study.mode = 'result';
     if (kind === 'block') {
       var g = G.gradeLoose(text, card.text, settings);
+      // Stray noise like "No" or "Melbourne" is far too short to be a recitation: log it, do not count it as a fail.
+      if (!g.pass && G.isNoise(g)) {
+        var dbgId = openDebugRecord(card, kind, text, via, meta, {
+          score: { mode: 'loose', similarity: g.similarity, lengthRatio: g.lengthRatio, heardWords: g.heardWords, targetWords: g.targetWords },
+          thresholds: { mode: 'loose', simMin: settings.simMin, lenMin: settings.lenMin, lenMax: settings.lenMax, noiseMaxLengthRatio: 0.25 },
+          outcome: 'ignored-noise',
+          decision: { pass: null, why: 'ignored as noise: heard only ' + g.heardWords + ' of ' + g.targetWords + ' words (' + g.lengthRatio + ' of the verse length)' } });
+        logAttempt({ id: dbgId, ts: nowIso(), cardId: card.id, ref: card.ref, phase: 'block', transcript: text, grade: 'ignored',
+          errors: 0, overridden: [], detail: 'ignored as noise; sim ' + g.similarity + ' len ' + g.lengthRatio, via: via }, { outcome: 'ignored-noise' });
+        study.result = null; study.mode = 'idle'; study.msg = '';
+        renderStudy();
+        listenSoon(LISTEN_GAP_MS);
+        return;
+      }
       var dbgId = openDebugRecord(card, kind, text, via, meta, {
         score: { mode: 'loose', similarity: g.similarity, lengthRatio: g.lengthRatio, heardWords: g.heardWords, targetWords: g.targetWords },
         thresholds: { mode: 'loose', simMin: settings.simMin, lenMin: settings.lenMin, lenMax: settings.lenMax },
@@ -1229,11 +1244,12 @@
   function refreshDebugStats(el) {
     DebugLog.stats().then(function (st) {
       if (!st.supported) { el.textContent = 'This browser cannot keep a debug log (no IndexedDB).'; return; }
-      el.textContent = st.attempts + ' attempt' + (st.attempts === 1 ? '' : 's') + ' · ' + st.clips + ' audio clip' + (st.clips === 1 ? '' : 's') + ' · ' + fmtBytes(st.bytes) + ' used';
+      el.textContent = st.attempts + ' attempt' + (st.attempts === 1 ? '' : 's') + ' · ' + st.clips + ' audio clip' + (st.clips === 1 ? '' : 's') + ' · ' + fmtBytes(st.bytes) + ' used' +
+        (st.lastError ? ' · last error: ' + st.lastError : '');
     });
   }
   function exportMeta() {
-    return { appVersion: APP_VERSION, userAgent: navigator.userAgent, engine: settings.engine, lang: settings.lang, saveClips: settings.saveClips !== false,
+    return { appVersion: APP_VERSION, userAgent: navigator.userAgent, engine: settings.engine, lang: settings.lang, saveClips: settings.saveClips !== false, resultsLog: log,
       clipsOffThisSession: clipState.off ? clipState.reason : null,
       thresholds: { simMin: settings.simMin, lenMin: settings.lenMin, lenMax: settings.lenMax, silenceMs: settings.silenceMs, correctRepeats: settings.correctRepeats },
       retention: DebugLog.LIMITS };
@@ -1395,6 +1411,7 @@
       else renderSettings();
       applyChrome();
     }
+    if (study.pendingReload && !isSession()) { study.pendingReload = false; location.reload(); }
   }
   Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) {
     b.addEventListener('click', function () { tab = b.getAttribute('data-tab'); setTab(); });
@@ -1403,7 +1420,14 @@
 
   // ---------- boot ----------
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
-    navigator.serviceWorker.register('sw.js').catch(function (e) { console.warn('SW registration failed', e); });
+    var swRefreshing = false;
+    function reloadIfIdle() {
+      if (swRefreshing) return;
+      if (typeof isSession === 'function' && isSession()) { study.pendingReload = true; return; }
+      swRefreshing = true; location.reload();
+    }
+    navigator.serviceWorker.register('sw.js').then(function (reg) { try { reg.update(); } catch (e) {} }).catch(function (e) { console.warn('SW registration failed', e); });
+    navigator.serviceWorker.addEventListener('controllerchange', reloadIfIdle);
   }
   // test hook (harmless): lets headless tests drive the app without a microphone
   window.__sm = {
@@ -1416,7 +1440,7 @@
     setDemoMode: setDemoMode, playGradeSound: playGradeSound,
     startEndless: startEndless, stopEndless: stopEndless,
     debug: {
-      clipState: clipState, version: APP_VERSION,
+      clipState: clipState, version: APP_VERSION, lastError: function () { return DebugLog.lastError(); },
       buildExport: function () { return DebugLog.buildExport(exportMeta()); },
       exportDebug: function () { var m = document.createElement('p'), r = document.createElement('div'); return exportDebug(m, r).then(function () { return m.textContent; }); }
     }

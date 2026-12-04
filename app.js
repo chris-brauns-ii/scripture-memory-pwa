@@ -117,9 +117,104 @@
   function pct(x) { return Math.round(x * 100) + '%'; }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function nowIso() { return new Date().toISOString(); }
-  function toast(msg) {
+  function toast(msg, ms) {
     var t = h('div', { class: 'toast', role: 'status' }, msg); document.body.appendChild(t);
-    setTimeout(function () { t.classList.add('out'); setTimeout(function () { t.remove(); }, 400); }, 2600);
+    setTimeout(function () { t.classList.add('out'); setTimeout(function () { t.remove(); }, 400); }, ms || 2600);
+  }
+  var LISTEN_GAP_MS = 150;
+  var REVIEW_PASS_HOLD_MS = 800;
+
+  function listenSoon(ms) {
+    clearTimeout(study.timer);
+    if (!settings.autoListen || !canListen() || tab !== 'study') return;
+    study.timer = setTimeout(function () {
+      if (study.mode === 'idle' && tab === 'study') startListening();
+    }, ms == null ? LISTEN_GAP_MS : ms);
+  }
+
+  function mdy(d) {
+    return (d.getMonth() + 1) + '-' + d.getDate() + '-' + String(d.getFullYear()).slice(-2);
+  }
+  function svgMark(cls, viewBox, inner) {
+    var s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    s.setAttribute('viewBox', viewBox);
+    s.setAttribute('class', cls);
+    s.setAttribute('aria-hidden', 'true');
+    s.innerHTML = inner;
+    return s;
+  }
+  function tallyFive() {
+    return svgMark('tally-five', '0 0 22 16',
+      '<line x1="3" y1="2" x2="3" y2="14"/>' +
+      '<line x1="7.5" y1="2" x2="7.5" y2="14"/>' +
+      '<line x1="12" y1="2" x2="12" y2="14"/>' +
+      '<line x1="16.5" y1="2" x2="16.5" y2="14"/>' +
+      '<line class="slash" x1="1.2" y1="13.2" x2="20.2" y2="2.6"/>');
+  }
+  function tallyOne() {
+    return svgMark('tally-one', '0 0 4 16', '<line x1="2" y1="2" x2="2" y2="14"/>');
+  }
+  function tallyMiss() {
+    return svgMark('tally-miss', '0 0 15 15',
+      '<circle cx="7.5" cy="7.5" r="5.6"/><path d="M5.3 5.3l4.4 4.4M9.7 5.3l-4.4 4.4"/>');
+  }
+  function tallyMarks(pass, fail, pulseLast) {
+    var wrap = h('span', { class: 'tally-marks' }), n = pass || 0, f = fail || 0, i, marks = [];
+    for (i = 0; i < Math.floor(n / 5); i++) marks.push(tallyFive());
+    for (i = 0; i < (n % 5); i++) marks.push(tallyOne());
+    for (i = 0; i < f; i++) marks.push(tallyMiss());
+    marks.forEach(function (m, idx) {
+      if (pulseLast && idx === marks.length - 1) m.classList.add('tally-new');
+      wrap.appendChild(m);
+    });
+    return wrap;
+  }
+  function tallyDayRow(date, pass, fail, pulseLast) {
+    var parts = [];
+    if (pass) parts.push(pass + ' correct');
+    if (fail) parts.push(fail + (fail === 1 ? ' miss' : ' misses'));
+    return h('div', { class: 'tally-day', 'aria-label': date + (parts.length ? ', ' + parts.join(', ') : ', no marks') },
+      h('span', { class: 'tally-date' }, date),
+      tallyMarks(pass, fail, pulseLast));
+  }
+  function todayCountsFor(card) {
+    var day = mdy(new Date()), pass = 0, fail = 0;
+    if (card) log.forEach(function (e) {
+      if ((e.cardId && e.cardId === card.id) || (!e.cardId && e.ref === card.ref)) {
+        if (mdy(new Date(e.ts)) === day) { if (e.grade === 'pass') pass++; else fail++; }
+      }
+    });
+    return { date: day, pass: pass, fail: fail };
+  }
+  function liveTally(card) {
+    var c = todayCountsFor(card);
+    var pulse = study.tallyPulse && (Date.now() - study.tallyPulse < 700);
+    return h('div', { class: 'tally-live' }, tallyDayRow(c.date, c.pass, c.fail, pulse));
+  }
+  function groupHistory(entries) {
+    var map = {}, order = [];
+    (entries || []).forEach(function (e) {
+      var key = e.cardId || e.ref, g = map[key], card, i;
+      if (!g) {
+        card = e.cardId ? cardById(e.cardId) : null;
+        if (!card) for (i = 0; i < cards.length; i++) if (cards[i].ref === e.ref) { card = cards[i]; break; }
+        g = map[key] = { ref: e.ref, text: card ? card.text : '', lastTs: e.ts || '', days: {}, dayOrder: [] };
+        order.push(g);
+      }
+      if ((e.ts || '') > g.lastTs) { g.lastTs = e.ts; g.ref = e.ref; }
+      var day = mdy(new Date(e.ts));
+      if (!g.days[day]) { g.days[day] = { date: day, pass: 0, fail: 0, firstTs: e.ts }; g.dayOrder.push(day); }
+      if (e.grade === 'pass') g.days[day].pass++; else g.days[day].fail++;
+    });
+    order.sort(function (a, b) { return a.lastTs < b.lastTs ? 1 : -1; });
+    return order.map(function (g) {
+      g.dayOrder.sort(function (a, b) { return g.days[a].firstTs < g.days[b].firstTs ? -1 : 1; });
+      return { ref: g.ref, text: g.text, days: g.dayOrder.map(function (d) { return g.days[d]; }) };
+    });
+  }
+  function shortReason(reasons) {
+    var r = (reasons && reasons[0]) || 'Try again';
+    return r.charAt(0).toUpperCase() + r.slice(1);
   }
 
   // ---------- study session ----------
@@ -170,7 +265,7 @@
     }
     if (tab === 'study') renderStudy();
     if (next && settings.autoListen && !opts.noListen && tab === 'study' && canListen()) {
-      study.timer = setTimeout(function () { if (study.mode === 'idle' && tab === 'study') startListening(); }, 500);
+      listenSoon(LISTEN_GAP_MS);
     }
   }
 
@@ -210,6 +305,7 @@
 
   function gradeAttempt(text, via) {
     unlockAudio();
+    if (study.sess) { study.sess.cancel(); study.sess = null; }
     var card = currentCard(); if (!card) return;
     var t = today();
     study.inSession = true;
@@ -223,18 +319,33 @@
       logAttempt({ ts: nowIso(), cardId: card.id, ref: card.ref, phase: 'block', transcript: text, grade: g.pass ? 'pass' : 'fail',
         errors: 0, overridden: [], detail: 'day ' + card.blockDay + ' rep ' + out.card.blockReps + '/' + S.blockTarget(out.card, schedCfg()) +
           ' sim ' + g.similarity + ' len ' + g.lengthRatio + (g.reasons.length ? ' (' + g.reasons.join('; ') + ')' : ''), via: via });
-      study.result = { kind: kind, text: text, loose: g, out: out, committed: true, day: card.blockDay };
-      if (out.graduated) study.banner = card.ref + ' finished the 5-day sequence (75 reps) and moves to daily review.';
-      else if (out.dayComplete) study.banner = 'Day ' + card.blockDay + ' complete for ' + card.ref + '. Day ' + (card.blockDay + 1) + ' (' + schedCfg().blockTargets[card.blockDay] + ' reps) opens tomorrow.';
-      renderStudy();
-      if (g.pass) study.timer = setTimeout(function () { if (study.mode === 'result') advance(); }, settings.autoAdvanceMs);
+      study.tallyPulse = Date.now();
+      study.hint = 0;
+      if (g.pass) {
+        study.result = null;
+        study.mode = 'idle';
+        if (out.graduated) {
+          toast(card.ref + ' finished the 5-day sequence (75 reps) and moves to daily review.', 2500);
+          advance();
+        } else if (out.dayComplete) {
+          toast('Day ' + card.blockDay + ' complete for ' + card.ref + '. Day ' + (card.blockDay + 1) + ' (' + schedCfg().blockTargets[card.blockDay] + ' reps) opens tomorrow.', 2500);
+          advance();
+        } else {
+          renderStudy();
+          listenSoon(LISTEN_GAP_MS);
+        }
+      } else {
+        study.mode = 'result';
+        study.result = { kind: kind, text: text, loose: g, out: out, committed: true, day: card.blockDay };
+        renderStudy();
+      }
       return;
     }
     var d = G.gradeStrict(text, card.text, []);
     study.result = { kind: kind, text: text, diff: d, overridden: [], committed: false, via: via, peeked: study.hint >= 2 };
     playGradeSound(d.pass);
     renderStudy();
-    if (d.pass) study.timer = setTimeout(function () { if (study.mode === 'result') nextPressed(); }, settings.autoAdvanceMs);
+    if (d.pass) study.timer = setTimeout(function () { if (study.mode === 'result') nextPressed(); }, REVIEW_PASS_HOLD_MS);
   }
 
   function currentSummary() { var r = study.result; return G.summarize(r.diff.ops, r.overridden); }
@@ -248,6 +359,9 @@
     var after = currentSummary().pass;
     if (before !== after) playGradeSound(after);
     renderStudy();
+    if (after && !before) {
+      study.timer = setTimeout(function () { if (study.mode === 'result') nextPressed(); }, REVIEW_PASS_HOLD_MS);
+    }
   }
 
   function commitResult() {
@@ -265,7 +379,7 @@
       if (!pass && !out.backToBlock && out.card.pendingCorrection) {
         study.correction = { needed: out.card.pendingCorrection.needed, done: out.card.pendingCorrection.done };
       }
-      if (out.backToBlock) { study.correction = null; study.banner = 'Two misses in a row — ' + card.ref + ' goes back to the 5-day sequence (day 1).'; }
+      if (out.backToBlock) { study.correction = null; toast('Two misses in a row — ' + card.ref + ' goes back to the 5-day sequence (day 1).', 4000); }
       detail += pass ? '; next due ' + out.card.due + ' (' + out.stage + ', +' + out.intervalDays + 'd)' : (out.backToBlock ? '; back to block day 1' : '; reset to daily, due ' + out.card.due);
     } else if (r.kind === 'correction') {
       var cout = S.recordCorrection(card, pass);
@@ -484,9 +598,13 @@
       isDemo() ? h('span', { class: 'demo-flag' }, 'Demo') : h('span', { class: 's-sp' })));
     if (study.banner) s.appendChild(h('div', { class: 'banner', role: 'status', onclick: function () { study.banner = ''; renderStudy(); } }, study.banner));
 
+    if (inBlock) {
+      if (resting || study.mode === 'result') s.appendChild(h('div', { class: 'tally' }, dayPips(card, cfg), h('p', { class: 'tallytxt' }, tallyLine(card, cfg))));
+      s.appendChild(liveTally(card));
+    }
+
     if (resting) {
-      if (inBlock) s.appendChild(h('div', { class: 'tally' }, dayPips(card, cfg), h('p', { class: 'tallytxt' }, tallyLine(card, cfg))));
-      else if (card.phase === 'review' && !study.free) s.appendChild(h('p', { class: 'tallytxt' }, 'Word for word. ' + d.detail.replace(' · ', ', ')));
+      if (!inBlock && card.phase === 'review' && !study.free) s.appendChild(h('p', { class: 'tallytxt' }, 'Word for word. ' + d.detail.replace(' · ', ', ')));
       if (study.correction) s.appendChild(h('p', { class: 'corr' }, 'Say it correctly ' + study.correction.needed + (study.correction.needed === 1 ? ' time: ' : ' times: ') + study.correction.done + ' / ' + study.correction.needed));
       if (showText) s.appendChild(h('p', { class: 'verse' }, card.text));
       else if (showHint) s.appendChild(h('p', { class: 'verse hint' }, G.firstLetterHint(card.text)));
@@ -547,38 +665,29 @@
   function renderResult(card, host) {
     var r = study.result;
     if (r.kind === 'block') {
-      var g = r.loose, ok = g.pass, o = r.out;
-      host.appendChild(verdictOrb(ok));
-      host.appendChild(h('div', { class: 'result ' + (ok ? 'pass' : 'fail') },
-        h('h3', { class: 'verdict' }, ok ? 'Counted' : 'Not counted'),
-        h('p', { class: 'sub' }, ok ? 'Rep ' + o.card.blockReps + ' of ' + S.blockTarget(o.card, schedCfg()) : 'Try again: ' + g.reasons.join(', ')),
-        h('p', { class: 'heard' }, '“' + r.text + '”'),
-        h('p', { class: 'metrics' }, 'Match ' + pct(g.similarity) + ' (need ' + pct(settings.simMin) + '), length ' + pct(g.lengthRatio) + ' (need ' + pct(settings.lenMin) + ' to ' + pct(settings.lenMax) + ')')));
+      if (r.loose && r.loose.pass) return;
+      host.appendChild(h('div', { class: 'result fail compact' },
+        h('p', { class: 'fail-reason' }, shortReason(r.loose && r.loose.reasons))));
       host.appendChild(h('div', { class: 'actions row' },
-        h('button', { class: 'btn primary big', onclick: function () { clearTimeout(study.timer); advance(); } }, ok ? 'Next' : 'Try again')));
+        h('button', { class: 'btn primary big', onclick: function () { retryNoCount(); listenSoon(LISTEN_GAP_MS); } }, 'Try again')));
       return;
     }
     var sum = currentSummary();
-    var title = r.kind === 'correction' ? (sum.pass ? 'Correct repeat' : 'Not yet') : r.kind === 'practice' ? (sum.pass ? 'Perfect' : 'Not perfect') : (sum.pass ? 'Perfect' : 'Not verbatim');
-    host.appendChild(verdictOrb(sum.pass));
-    host.appendChild(h('div', { class: 'result ' + (sum.pass ? 'pass' : 'fail') },
-      h('h3', { class: 'verdict' }, title),
-      h('p', { class: 'metrics' }, sum.pass ? (sum.overridden ? sum.overridden + ' word(s) overridden as recognizer errors' : 'No errors') :
-        sum.errors + ' error' + (sum.errors > 1 ? 's' : '') + ': ' + sum.missed + ' missed, ' + sum.extra + ' extra, ' + sum.sub + ' swapped'),
-      renderDiff(r),
-      sum.pass && !sum.overridden ? null : h('p', { class: 'legend' },
-        h('span', { class: 'key missed' }, 'missed'), h('span', { class: 'key sub' }, 'swapped'), h('span', { class: 'key extra' }, 'extra'),
-        h('span', { class: 'dim' }, 'Tap a flagged word if the recognizer got it wrong.')),
-      h('p', { class: 'heard' }, 'Heard: “' + r.text + '”')));
-    if (r.committed && r.sched) {
-      var sc = r.sched;
-      host.appendChild(h('p', { class: 'sched' }, sc.backToBlock ? 'Back to day 1 of the 5-day sequence.' : (sum.pass ? 'Next review: ' + sc.card.due + ' (' + sc.stage + ' stage).' : 'Reset to daily review, due ' + sc.card.due + '.')));
+    if (sum.pass) {
+      host.appendChild(verdictOrb(true));
+      return;
     }
-    if (!sum.pass && !r.committed && r.kind === 'review') host.appendChild(h('p', { class: 'note' }, 'You’ll then repeat it correctly ' + schedCfg().correctRepeats + (schedCfg().correctRepeats === 1 ? ' time' : ' times') + ' before moving on.'));
+    var title = r.kind === 'correction' ? 'Not yet' : r.kind === 'practice' ? 'Not perfect' : 'Not verbatim';
+    host.appendChild(verdictOrb(false));
+    host.appendChild(h('div', { class: 'result fail' },
+      h('h3', { class: 'verdict' }, title),
+      h('p', { class: 'metrics' }, sum.errors + ' error' + (sum.errors > 1 ? 's' : '') + ': ' + sum.missed + ' missed, ' + sum.extra + ' extra, ' + sum.sub + ' swapped'),
+      renderDiff(r)));
+    if (!r.committed && r.kind === 'review') host.appendChild(h('p', { class: 'note' }, 'You’ll then repeat it correctly ' + schedCfg().correctRepeats + (schedCfg().correctRepeats === 1 ? ' time' : ' times') + ' before moving on.'));
     host.appendChild(h('div', { class: 'actions row' },
       h('button', { class: 'btn', onclick: retryNoCount }, 'Retry (don’t count)'),
-      h('button', { class: 'btn primary big', onclick: nextPressed }, sum.pass ? 'Next' : (r.kind === 'review' ? 'Continue: correct it' : 'Try again'))));
-    if (r.kind === 'review' && !r.committed && !sum.pass) host.appendChild(h('div', { class: 'actions row small' },
+      h('button', { class: 'btn primary big', onclick: nextPressed }, r.kind === 'review' ? 'Continue: correct it' : 'Try again')));
+    if (r.kind === 'review' && !r.committed) host.appendChild(h('div', { class: 'actions row small' },
       h('button', { class: 'link', onclick: function () { restartSequence(card); } }, 'Really struggling? Restart the 5-day sequence')));
   }
 
@@ -691,20 +800,20 @@
         h('button', { class: 'btn', onclick: function () { download('scripture-memory-backup-' + today() + '.json', 'application/json', JSON.stringify(backupObject(), null, 2)); } }, 'Export JSON (backup)'),
         h('button', { class: 'btn', onclick: function () { download('scripture-memory-log-' + today() + '.csv', 'text/csv', logToCsv()); } }, 'Export CSV (log)')),
       h('div', { class: 'actions row' }, mode, file)));
-    var rows = log.slice().reverse().slice(0, 150);
+    var groups = groupHistory(log);
     view.appendChild(h('div', { class: 'hist-head' }, h('h3', null, 'History'),
-      rows.length ? h('button', { class: 'btn danger', onclick: function () { if (confirm('Delete the entire results log?')) { log = []; saveLog(); renderLog(); } } }, 'Clear log') : null));
-    if (!rows.length) view.appendChild(h('p', { class: 'dim' }, 'No attempts yet. Recite a verse from Today and it will show up here.'));
-    rows.forEach(function (e) {
-      var dt = new Date(e.ts);
-      view.appendChild(h('details', { class: 'lrow ' + e.grade },
-        h('summary', null, h('span', { class: 'lg', 'aria-label': e.grade === 'pass' ? 'Passed' : 'Failed' }, icon(e.grade === 'pass' ? 'check' : 'cross')),
-          h('span', { class: 'lmain' }, h('b', null, e.ref), h('span', { class: 'dim' }, e.phase + (e.grade === 'fail' && e.errors ? ', ' + e.errors + ' errors' : ''))),
-          h('span', { class: 'ldate dim' }, dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' + pad(dt.getHours()) + ':' + pad(dt.getMinutes()))),
-        h('p', { class: 'heard' }, '“' + e.transcript + '”'),
-        h('p', { class: 'dim small' }, e.detail || ''),
-        e.overridden && e.overridden.length ? h('p', { class: 'dim small' }, 'Overridden: ' + e.overridden.join(', ')) : null));
+      log.length ? h('button', { class: 'btn danger', onclick: function () { if (confirm('Delete the entire results log?')) { log = []; saveLog(); renderLog(); } } }, 'Clear log') : null));
+    if (!groups.length) view.appendChild(h('p', { class: 'dim' }, 'No attempts yet. Recite a verse from Today and it will show up here.'));
+    var hist = h('div', { class: 'tally-log' });
+    groups.forEach(function (v) {
+      var days = h('div', { class: 'tally-days' });
+      v.days.forEach(function (day) { days.appendChild(tallyDayRow(day.date, day.pass, day.fail, false)); });
+      hist.appendChild(h('article', { class: 'tally-entry' },
+        h('h3', { class: 'tally-ref' }, v.ref),
+        v.text ? h('p', { class: 'tally-text' }, v.text) : null,
+        days));
     });
+    if (groups.length) view.appendChild(hist);
   }
 
   function renderSettings() {

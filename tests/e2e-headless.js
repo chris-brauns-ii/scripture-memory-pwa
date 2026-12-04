@@ -68,22 +68,30 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(await ev('window.__sm.state().study.mode') === 'listening', 'speech: listening state after tapping mic (interim results streaming)');
   ok(!(await ev('!!document.querySelector(".verse")')) && /Listening/.test(await ev('document.body.innerText')), 'speech: verse text is hidden and the listening orb is shown');
   await sleep(2600);
-  ok(await ev('window.__sm.state().study.mode') === 'result' && await ev('window.__sm.state().cards[0].blockReps') === 1, 'speech: ends on ~1.5 s silence, graded and counted');
+  ok(await ev('window.__sm.state().cards[0].blockReps') === 1 && await ev('window.__sm.state().study.mode') !== 'result' && !(await ev('!!document.querySelector(".result")')), 'speech: ends on ~1.5 s silence, graded and counted, no result panel');
   await ev('window.__sm.state().cards[0].blockReps=0; window.__sm.nextPressed()');
   ok(await ev('window.__fakeSpeech.started') === 1, 'speech: recognizer started once');
   await ev('window.__sm.state().settings.autoListen=true');
 
-  // ---- block phase: loose grading + tally
+  // ---- block phase: loose grading + live tally, no pass result panel
   await ev('window.__sm.gradeAttempt("let each of you look not only")');                       // wrong verse
   ok(await ev('window.__sm.state().cards[0].blockReps') === 0, 'block: wrong verse not counted');
-  await ev('window.__sm.nextPressed()');
+  ok(await ev('!!document.querySelector(".result.compact")') && /Too short|Wrong or too-different|Nothing heard/.test(await ev('document.body.innerText')), 'block: compact fail shows a short reason');
+  ok(!(/Match |Heard:/.test(await ev('document.body.innerText'))), 'block: fail has no percent line or heard quote');
+  ok(await ev('!!document.querySelector(".tally-live .tally-miss")'), 'block: live tally adds a miss mark');
+  await ev('[...document.querySelectorAll("button")].find(b=>/Try again/.test(b.textContent)).click()');
+  await sleep(250);
   await ev(`window.__sm.gradeAttempt(${JSON.stringify(V[3].toLowerCase().replace(/[,.]/g, ''))})`);
   ok(await ev('window.__sm.state().cards[0].blockReps') === 1, 'block: correct recitation counted (1/25)');
-  ok(/1 \/ 25/.test(await ev('document.body.innerText')) || /Counted/.test(await ev('document.body.innerText')), 'block: tally/verdict shown');
-  for (let i = 0; i < 24; i++) { await ev('window.__sm.nextPressed()'); await ev(`window.__sm.gradeAttempt(${JSON.stringify(V[3])})`); }
+  await sleep(250);
+  ok(await ev('window.__sm.state().study.mode') === 'listening', 'block: pass skips the result panel and restarts listening');
+  ok(!(await ev('!!document.querySelector(".result")')), 'block: no result panel after a pass');
+  ok(!(/Match |Counted/.test(await ev('document.body.innerText'))), 'block: no percent-match or Counted copy after a pass');
+  ok(await ev('!!document.querySelector(".tally-live")') && await ev('document.querySelectorAll(".tally-live .tally-one, .tally-live .tally-five").length') >= 1, 'block: live tally shows the new pass mark');
+  for (let i = 0; i < 24; i++) { await ev(`window.__sm.gradeAttempt(${JSON.stringify(V[3])})`); }
   ok(await ev('window.__sm.state().cards[0].blockReps') === 25, 'block: 25 reps reached on day 1');
-  ok(/Day 1 complete/.test(await ev('document.body.innerText')), 'block: day-complete banner');
-  await ev('window.__sm.nextPressed()');
+  ok(/Day 1 complete/.test(await ev('document.body.innerText')), 'block: day-complete toast');
+  await sleep(200);
   ok(await ev('window.__sm.state().study.cardId') !== 'seed-phil2-3', 'block: queue moved on to next card after day complete');
 
   // ---- demo mode via the real Settings UI, then review phase
@@ -105,8 +113,8 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   await ev(`(()=>{const c=window.__sm.state().cards.find(x=>x.ref==="Philippians 2:3"); window.__sm.state().study.cardId=c.id; window.__sm.state().study.correction=null; window.__sm.state().study.free=false; window.__sm.setTab("study")})()`);
   await ev(`window.__sm.gradeAttempt(${JSON.stringify('Do nothing from selfish ambition or conceit, but in humility count others more significant than yourselves.')})`);
   ok(await ev('window.__sm.state().cards.find(c=>c.ref==="Philippians 2:3").blockReps') === 1, 'demo: day completes after 1 rep, not 25 or 2');
-  ok(/Day 1 complete/.test(await ev('document.body.innerText')), 'demo: day-complete banner after short target');
-  await ev('window.__sm.nextPressed()');
+  ok(/Day 1 complete/.test(await ev('document.body.innerText')), 'demo: day-complete toast after short target');
+  await sleep(200);
   ok(await ev('window.__sm.state().cards.find(c=>c.id===window.__sm.state().study.cardId).ref') === 'Philippians 2:4', 'demo: after a finished session, queue moves to the next staged card (2:4)');
 
   // exit demo: real 25-rep progress is still there
@@ -120,6 +128,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   await ev(`(()=>{const c=window.__sm.state().cards.find(x=>x.ref==="Philippians 2:6"); window.__sm.state().study.cardId=c.id; window.__sm.state().study.correction=null; window.__sm.state().study.free=false; window.__sm.setTab("study")})()`);
   const rc = await ev('window.__sm.state().cards.find(c=>c.id===window.__sm.state().study.cardId)');
   ok(rc.ref === 'Philippians 2:6' && rc.phase === 'review', 'review tests run on the daily-review card (2:6)');
+  ok(!(await ev('!!document.querySelector(".tally-live")')), 'review: Daily/Long Term sessions have no live tally row');
   const target = await ev(`window.SEED_VERSES.find(v=>v.id===${JSON.stringify(rc.id)}).text`);
   // fail with a swapped word
   const words = target.split(' '); words[2] = 'banana';
@@ -128,8 +137,8 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(/Not verbatim/.test(await ev('document.body.innerText')), 'review: strict fail shown');
   // tap-to-override the flagged word
   await ev('document.querySelector("button.w.bad").click()');
-  ok(/Perfect/.test(await ev('document.body.innerText')), 'review: override of all flagged words => pass');
-  await ev('window.__sm.nextPressed()');
+  ok(await ev('document.body.getAttribute("data-mood")') === 'pass' && await ev('!!document.querySelector(".stage-orb, .orb")') && !(await ev('!!document.querySelector(".legend, .heard")')), 'review: override of all flagged words => pass orb only, no heard quote or legend');
+  await sleep(1000);
   const after = await ev(`window.__sm.state().cards.find(c=>c.id===${JSON.stringify(rc.id)})`);
   ok(after.due > rc.due && after.consecutiveFails === 0, 'review: pass reschedules (due ' + after.due + ')');
   const l = await ev('window.__sm.state().log.slice(-1)[0]');
@@ -156,6 +165,10 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
 
   // ---- other tabs render, export, SW, manifest
   for (const t of ['verses', 'log', 'settings']) { await ev(`window.__sm.setTab(${JSON.stringify(t)})`); ok(await ev('document.getElementById("view").children.length') > 2, 'tab renders: ' + t); }
+  await ev('window.__sm.setTab("log")');
+  ok(await ev('!!document.querySelector(".tally-log")') && await ev('document.querySelectorAll(".tally-entry").length') > 0, 'log: history is grouped into tally entries');
+  ok(/History/.test(await ev('document.body.innerText')) && await ev('!![...document.querySelectorAll("button")].find(b=>/Clear log/.test(b.textContent))'), 'log: Clear log is still available');
+  ok(await ev('!!document.querySelector(".tally-five, .tally-one, .tally-miss")'), 'log: dated tally marks render from the demo history');
   await ev('window.__sm.setTab("verses")');
   await ev(`(()=>{const i=document.querySelectorAll("form input");i[0].value="Psalm 1:1";i[1].value="KJV";document.querySelector("form textarea").value="1 Blessed is the man [a] that walketh not";document.querySelector("form").dispatchEvent(new Event("submit",{cancelable:true}));})()`);
   const added = await ev('window.__sm.state().cards.find(c=>c.ref==="Psalm 1:1")');
@@ -183,7 +196,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(!(await ev('document.body.classList.contains("in-session")')) && await ev('!!document.querySelector(".hero .begin")'), 'closing the session returns to Today');
   await ev('window.__sm.setDemoMode(false)');
   ok(await ev('document.fonts.ready.then(()=>document.fonts.check("16px Newsreader") && document.fonts.check("16px Figtree"))'), 'self-hosted Newsreader and Figtree are loaded');
-  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v7"))'), 'service worker cache is sm-v7 (includes fonts)');
+  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v8"))'), 'service worker cache is sm-v8 (includes fonts)');
   ok(errors.length === 0, 'no JS errors/console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(fails ? `\n${fails} FAILED` : '\nAll e2e checks passed');
   ws.close(); ch.kill(); await sleep(300); try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}

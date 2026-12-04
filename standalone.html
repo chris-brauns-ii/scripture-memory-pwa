@@ -666,6 +666,8 @@ button.link {
   background: none;
 }
 #tabs button:active { opacity: 0.6; }
+body.in-session #tabs { display: none; }
+body.in-session #demoflag { display: none; }
 
 #demoflag {
   position: fixed;
@@ -945,7 +947,8 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--color-accen
   font-variant-numeric: lining-nums tabular-nums;
 }
 .hero > .ref { order: 1; }
-.hero .tally { order: 3; }
+.hero .tally, .hero .daydots { order: 3; }
+.hero .daydots { margin-top: var(--space-md); }
 .hero .begin { order: 4; margin-top: var(--space-xl); }
 .hero .detail {
   margin: var(--space-sm) 0 var(--space-lg);

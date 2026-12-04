@@ -11,10 +11,10 @@
   var DEMO_SEED_VERSION = 3;                           // bump to reseed saved demo decks with the new counts
   var STAGE_LABELS = {
     block: 'Block',
-    daily: 'Daily review',
-    weekly: 'Weekly review',
-    monthly: 'Monthly review',
-    lifetime: 'Every 4 months',
+    daily: 'Daily',
+    weekly: 'Weekly',
+    monthly: 'Monthly',
+    lifetime: 'For life',
     recovery: 'Failure recovery'
   };
   var CFG = {

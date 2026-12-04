@@ -46,7 +46,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(await ev('window.__sm.state().cards.every(c=>c.translation==="ESV")'), 'all seeds labelled ESV');
   ok(/Philippians 2:3/.test(await ev('document.querySelector(".ref").textContent')), 'first card is Philippians 2:3 (big reference shown)');
   // Today is the home screen; Begin opens the focused recite session.
-  ok(/Good (morning|afternoon|evening)/.test(await ev('document.body.innerText')), 'today: greeting shown');
+  ok(await ev('/New Verses/.test(document.body.innerText) && /Daily/.test(document.body.innerText) && /Long Term/.test(document.body.innerText) && !!document.querySelector(".path")'), 'today: vertical path bar shows New Verses, Daily, Long Term');
   ok(await ev('!!document.querySelector(".hero .begin")') && !(await ev('document.body.classList.contains("in-session")')), 'today: hero card with Begin, tab bar visible');
   await ev('document.querySelector(".hero .begin").click()');
   ok(await ev('document.body.classList.contains("in-session")') && !!(await ev('document.querySelector(".btn.mic.orb")')), 'Begin opens the full-screen session with the orb button');
@@ -176,14 +176,14 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   }
   // ---- redesign checks: close session, demo flag, self-hosted fonts, SW cache version
   await ev('window.__sm.setDemoMode(true, true)'); await sleep(150);
-  ok(await ev('!document.getElementById("demoflag").hidden') && /Demo/.test(await ev('document.getElementById("demoflag").textContent')), 'demo: DEMO indicator visible in the header');
+  ok(await ev('!document.getElementById("demoflag").hidden') && /Demo/.test(await ev('document.getElementById("demoflag").textContent')), 'demo: DEMO indicator visible when demo is on');
   await ev('window.__sm.setTab("study")'); await sleep(100);
   ok(await ev('!!document.querySelector(".session .demo-flag")'), 'demo: DEMO indicator visible inside the session too');
   await ev('document.querySelector(".s-close").click()'); await sleep(100);
   ok(!(await ev('document.body.classList.contains("in-session")')) && await ev('!!document.querySelector(".hero .begin")'), 'closing the session returns to Today');
   await ev('window.__sm.setDemoMode(false)');
   ok(await ev('document.fonts.ready.then(()=>document.fonts.check("16px Newsreader") && document.fonts.check("16px Figtree"))'), 'self-hosted Newsreader and Figtree are loaded');
-  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v6"))'), 'service worker cache is sm-v6 (includes fonts)');
+  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v7"))'), 'service worker cache is sm-v7 (includes fonts)');
   ok(errors.length === 0, 'no JS errors/console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(fails ? `\n${fails} FAILED` : '\nAll e2e checks passed');
   ws.close(); ch.kill(); await sleep(300); try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}

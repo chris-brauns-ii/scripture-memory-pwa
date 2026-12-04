@@ -82,10 +82,10 @@ test('demoSpread hardcodes Philippians 2:3–10 into distinct stages, all due no
   assert.equal(cards[7].consecutiveFails, 1);
   assert.deepEqual(cards[7].pendingCorrection, { needed: 1, done: 0 });
   assert.equal(S.describe(cards[0], T0).label, 'Block day 1 of 5');
-  assert.equal(S.describe(cards[3], T0).label, 'Daily review');
-  assert.equal(S.describe(cards[4], T0).label, 'Weekly review');
-  assert.equal(S.describe(cards[5], T0).label, 'Monthly review');
-  assert.equal(S.describe(cards[6], T0).label, 'Every 4 months');
+  assert.equal(S.describe(cards[3], T0).label, 'Daily');
+  assert.equal(S.describe(cards[4], T0).label, 'Weekly');
+  assert.equal(S.describe(cards[5], T0).label, 'Monthly');
+  assert.equal(S.describe(cards[6], T0).label, 'For life');
   assert.equal(S.describe(cards[7], T0).label, 'Failure recovery');
 });
 test('demo block targets are 1 rep/day; real targets stay 25/20/15/10/5', () => {

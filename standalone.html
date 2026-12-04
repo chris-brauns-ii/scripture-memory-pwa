@@ -57,13 +57,10 @@ a { color: var(--lilac); text-underline-offset: 3px; }
 .ico svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 :focus-visible { outline: 2px solid var(--lilac); outline-offset: 3px; }
 
-/* ---------- header + page frame ---------- */
-#top { display: flex; align-items: baseline; gap: 12px; max-width: 600px; margin: 0 auto; padding: calc(18px + env(safe-area-inset-top)) 24px 4px; }
-#top h1 { font: italic 400 1.125rem/1.2 var(--serif); letter-spacing: .01em; margin-right: auto; color: var(--mist); }
-#today { font-size: .8125rem; color: var(--mist); }
-.demo-flag { font-size: .75rem; font-weight: 700; letter-spacing: .04em; color: var(--lamp-ink); background: var(--lamp); border-radius: 999px; padding: 3px 11px; }
+/* ---------- page frame ---------- */
+.demo-flag { position: fixed; z-index: 8; top: calc(12px + env(safe-area-inset-top)); right: 16px; font-size: .6875rem; font-weight: 700; letter-spacing: .04em; color: var(--lamp-ink); background: var(--lamp); border-radius: 999px; padding: 3px 10px; }
 .demo-flag[hidden] { display: none; }
-main { max-width: 600px; margin: 0 auto; padding: 12px 24px 128px; }
+main { max-width: 600px; margin: 0 auto; padding: calc(20px + env(safe-area-inset-top)) 24px 128px; }
 .page-title { font: 400 2.25rem/1.1 var(--serif); letter-spacing: -.01em; margin: 12px 0 4px; }
 .lede { color: var(--mist); max-width: 34em; }
 .dim { color: var(--mist); }
@@ -123,7 +120,21 @@ input[type='checkbox']:checked::after { transform: translateX(20px); background:
 .dd.done { background: var(--lamp); border-color: transparent; color: var(--lamp-ink); }
 .dd.cur { border-color: var(--lamp); color: var(--lamp-hi); box-shadow: 0 0 0 4px rgba(244, 185, 140, .16); }
 
-.upnext, .rhythm, .demo-bar { margin-top: 32px; }
+
+/* ---------- stage path (vertical progress) ---------- */
+.path-wrap { margin: 28px 0 8px; }
+.path { display: grid; gap: 0; }
+.path li { position: relative; display: grid; grid-template-columns: 16px 1fr auto; align-items: center; gap: 14px; min-height: 52px; color: var(--mist); }
+.path li:not(:last-child)::after { content: ''; position: absolute; left: 7px; top: 34px; bottom: -18px; width: 1.5px; background: var(--line-hi); }
+.path-dot { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--line-hi); background: transparent; }
+.path li.on { color: var(--moon); }
+.path li.on .path-dot { background: var(--lamp); border-color: transparent; box-shadow: 0 0 0 4px rgba(244, 185, 140, .16); }
+.path li.empty { opacity: .55; }
+.path-label { font: 400 1.125rem/1.2 var(--serif); }
+.path-count { font-size: .9375rem; font-weight: 600; color: var(--mist); min-width: 1.5em; text-align: right; }
+.path li.on .path-count { color: var(--lamp); }
+
+.upnext, .rhythm, .demo-bar { margin-top: 24px; }
 .upnext h3, .rhythm h3, .demo-bar h3 { margin-bottom: 8px; }
 .qrow { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 56px; padding: 8px 0; text-align: left; background: none; border: 0; border-top: 1px solid var(--line); }
 .queue li:last-child .qrow { border-bottom: 1px solid var(--line); }
@@ -141,12 +152,13 @@ input[type='checkbox']:checked::after { transform: translateX(20px); background:
 .di-ref { font: 400 1.0625rem/1.2 var(--serif); }
 .di-stage { font-size: .8125rem; color: var(--mist); }
 .demo-bar .actions { justify-content: flex-start; }
-.demo-cta { margin-top: 32px; display: grid; gap: 12px; justify-items: start; }
+.demo-cta { margin-top: 24px; display: grid; justify-items: start; }
+.demo-cta .btn { min-height: 44px; padding: 0 16px; font-weight: 500; background: transparent; border-color: var(--line); }
 .foot { margin-top: 32px; font-size: .75rem; line-height: 1.5; color: var(--mist); text-align: center; text-wrap: pretty; }
 .foot:empty { display: none; }
 
 /* ---------- recite session ---------- */
-body.in-session #top, body.in-session #tabs { display: none; }
+body.in-session #tabs, body.in-session #demoflag { display: none; }
 body.in-session main { padding: calc(10px + env(safe-area-inset-top)) 24px 28px; max-width: 520px; }
 .session { min-height: calc(100vh - 40px); min-height: calc(100dvh - 40px - env(safe-area-inset-top)); display: flex; flex-direction: column; align-items: center; text-align: center; }
 .s-top { width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; gap: 8px; }
@@ -307,9 +319,7 @@ body.in-session main { padding: calc(10px + env(safe-area-inset-top)) 24px 28px;
 
 @media (min-width: 900px) {
   main { max-width: 640px; padding-top: 28px; }
-  #top { max-width: 640px; }
-  .greet { font-size: 3rem; }
-  .ref { font-size: 3rem; }
+    .ref { font-size: 3rem; }
   .hero { padding: 36px 32px 30px; }
   body.in-session main { max-width: 600px; }
   .stage-orb { --s: 240px; }
@@ -326,7 +336,7 @@ body.in-session main { padding: calc(10px + env(safe-area-inset-top)) 24px 28px;
 </head>
 <body data-sky="night" data-mood="idle">
 <div class="sky" aria-hidden="true"></div>
-<header id="top"><h1>Scripture Memory</h1><span id="demoflag" class="demo-flag" hidden>Demo</span><span id="today"></span></header>
+<div id="demoflag" class="demo-flag" hidden title="Demo mode">Demo</div>
 <main id="view" aria-live="polite"></main>
 <nav id="tabs" aria-label="Main">
   <button data-tab="study" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg><span>Today</span></button>
@@ -564,10 +574,10 @@ body.in-session main { padding: calc(10px + env(safe-area-inset-top)) 24px 28px;
   var DEMO_SEED_VERSION = 3;                           // bump to reseed saved demo decks with the new counts
   var STAGE_LABELS = {
     block: 'Block',
-    daily: 'Daily review',
-    weekly: 'Weekly review',
-    monthly: 'Monthly review',
-    lifetime: 'Every 4 months',
+    daily: 'Daily',
+    weekly: 'Weekly',
+    monthly: 'Monthly',
+    lifetime: 'For life',
     recovery: 'Failure recovery'
   };
   var CFG = {
@@ -1184,19 +1194,14 @@ window.SEED_VERSES = [
     // Real mode can stay on one block verse until its day is done. In demo, one pass finishes the
     // card's session, so we always move to the next due card (Philippians 2:3–10 order).
     if (!isDemo() && cur && cur.phase === 'block' && settings.blockMode === 'stay') return cur;
-    var ordered;
-    if (isDemo()) {
-      ordered = due.slice().sort(function (a, b) {
-        var na = S.verseNum(a.ref), nb = S.verseNum(b.ref);
-        if (na != null && nb != null && na !== nb) return na - nb;
-        return (a.ref || '').localeCompare(b.ref || '');
-      });
-    } else {
-      var review = due.filter(function (c) { return c.phase === 'review'; })
-        .sort(function (a, b) { return a.due < b.due ? -1 : a.due > b.due ? 1 : 0; });
-      var block = due.filter(function (c) { return c.phase === 'block'; });
-      ordered = review.concat(block);
-    }
+    var t = today(), cfg = schedCfg();
+    var ordered = due.slice().sort(function (a, b) {
+      var ra = pathRank(a, t, cfg), rb = pathRank(b, t, cfg);
+      if (ra !== rb) return ra - rb;
+      var na = S.verseNum(a.ref), nb = S.verseNum(b.ref);
+      if (na != null && nb != null && na !== nb) return na - nb;
+      return (a.ref || '').localeCompare(b.ref || '');
+    });
     var others = ordered.filter(function (c) { return c.id !== study.lastCardId; });
     return others[0] || ordered[0];
   }
@@ -1360,10 +1365,22 @@ window.SEED_VERSES = [
   function icon(name, cls) { var s = document.createElement('span'); s.className = 'ico' + (cls ? ' ' + cls : ''); s.innerHTML = ICONS[name]; return s; }
   function localDate(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
   function skyNow() { var hr = new Date().getHours(); return hr >= 5 && hr < 10 ? 'dawn' : hr >= 10 && hr < 17 ? 'day' : hr >= 17 && hr < 21 ? 'dusk' : 'night'; }
-  function greeting() { var hr = new Date().getHours(); return hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening'; }
-  function dateLabel() {
-    var p = today().split('-');
-    return new Date(+p[0], +p[1] - 1, +p[2]).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+  // Stage groups for the single-entry progress bar. Keep labels in this one constant.
+  var PATH_STAGES = [
+    { id: 'remember', label: 'New Verses' },
+    { id: 'daily', label: 'Daily' },
+    { id: 'longterm', label: 'Long Term' }
+  ];
+  function pathId(card, t, cfg) {
+    var d = S.describe(card, t, cfg);
+    if (d.phase === 'block') return 'remember';
+    if (d.stage === 'daily' || d.stage === 'recovery') return 'daily';
+    return 'longterm';
+  }
+  function pathRank(card, t, cfg) {
+    var id = pathId(card, t, cfg), i;
+    for (i = 0; i < PATH_STAGES.length; i++) if (PATH_STAGES[i].id === id) return i;
+    return PATH_STAGES.length;
   }
   function isSession() { return !!study.inSession || study.mode === 'listening' || study.mode === 'result'; }
   function resultPass() {
@@ -1376,8 +1393,8 @@ window.SEED_VERSES = [
     b.setAttribute('data-sky', skyNow());
     b.setAttribute('data-mood', mood);
     b.classList.toggle('in-session', sess);
-    document.getElementById('demoflag').hidden = !isDemo();
-    document.getElementById('today').textContent = dateLabel();
+    var flag = document.getElementById('demoflag');
+    if (flag) flag.hidden = !isDemo() || sess;
   }
 
   // streak = consecutive calendar days (ending today, or yesterday if nothing yet today) with at least one attempt
@@ -1452,11 +1469,9 @@ window.SEED_VERSES = [
       }, h('span', { class: 'di-ref' }, c.ref.replace('Philippians ', 'Phil ')), h('span', { class: 'di-stage' }, d.label)));
     });
     return h('section', { class: 'demo-bar' },
-      h('h3', null, 'Demo deck'),
-      h('p', { class: 'dim small' }, 'One recitation per step, so you can walk through every stage. Your real progress is stored separately.'),
       list,
       h('div', { class: 'actions row' },
-        h('button', { class: 'btn', onclick: function () { if (confirm('Reseed the demo deck to the hardcoded stages? Demo log is kept.')) setDemoMode(true, true); } }, 'Reset demo'),
+        h('button', { class: 'btn', onclick: function () { if (confirm('Reseed the demo deck to the hardcoded stages? Demo log is kept.')) setDemoMode(true, true); } }, 'Reset'),
         h('button', { class: 'btn', onclick: function () { setDemoMode(false); } }, 'Exit demo')));
   }
 
@@ -1469,13 +1484,22 @@ window.SEED_VERSES = [
     applyChrome();
   }
 
+  function renderPathBar(current) {
+    var t = today(), cfg = schedCfg(), due = dueCards(), curId = current ? pathId(current, t, cfg) : null;
+    var counts = { remember: 0, daily: 0, longterm: 0 };
+    due.forEach(function (c0) { counts[pathId(S.syncBlock(c0, t, cfg), t, cfg)]++; });
+    var ol = h('ol', { class: 'path', 'aria-label': 'Stage progress' });
+    PATH_STAGES.forEach(function (st, i) {
+      ol.appendChild(h('li', { class: (st.id === curId ? 'on' : '') + (counts[st.id] ? '' : ' empty') },
+        h('span', { class: 'path-dot', 'aria-hidden': 'true' }),
+        h('span', { class: 'path-label' }, st.label),
+        h('span', { class: 'path-count' }, String(counts[st.id]))));
+    });
+    return h('section', { class: 'path-wrap' }, ol);
+  }
+
   function renderToday(card) {
-    var t = today(), cfg = schedCfg(), due = dueCards();
-    var rv = due.filter(function (c) { return c.phase === 'review'; }).length, bl = due.length - rv, parts = [];
-    if (rv) parts.push(rv + ' to review'); if (bl) parts.push(bl + ' to learn');
-    view.appendChild(h('section', { class: 'hello' },
-      h('h2', { class: 'greet' }, greeting()),
-      h('p', { class: 'lede' }, due.length ? due.length + (due.length === 1 ? ' verse is' : ' verses are') + ' ready: ' + parts.join(' and ') + '.' : 'Nothing is due right now.')));
+    var t = today(), cfg = schedCfg();
     if (study.banner) view.appendChild(h('div', { class: 'banner', role: 'status', onclick: function () { study.banner = ''; renderStudy(); } }, study.banner));
 
     if (!card) {
@@ -1484,37 +1508,19 @@ window.SEED_VERSES = [
       view.appendChild(h('article', { class: 'hero done' },
         h('h3', { class: 'ref' }, cards.length ? 'All done for today' : 'No verses yet'),
         cards.length ? h('p', { class: 'detail' }, 'Next verses are due ' + (upcoming[0] ? (upcoming[0] <= t ? 'now' : 'on ' + upcoming[0]) : 'later') + '.') : h('p', { class: 'detail' }, 'Add a verse in the Verses tab.'),
-        !isDemo() && cards.length ? h('p', { class: 'dim small' }, 'Want to test every stage right now? Enter Demo mode below. Your real progress is kept.') : null,
-        cards.length ? h('button', { class: 'btn', onclick: function () { tab = 'verses'; setTab(); } }, 'Free practice (Verses tab)') : null));
+        cards.length ? h('button', { class: 'btn', onclick: function () { tab = 'verses'; setTab(); } }, 'Practice') : null));
     } else {
       var d = S.describe(card, t, cfg), inBlock = card.phase === 'block' && !study.free;
       view.appendChild(h('article', { class: 'hero ' + (d.stage === 'recovery' ? 'rec' : card.phase) },
-        h('p', { class: 'stage' }, study.free ? 'Free practice, ' + d.label : d.label, card.translation ? h('span', { class: 'tr' }, card.translation) : null),
+        h('p', { class: 'stage' }, study.free ? 'Free practice, ' + d.label : d.label),
         h('h3', { class: 'ref' }, card.ref),
         inBlock ? dayPips(card, cfg) : null,
-        h('p', { class: 'detail' }, detailLine(card, d, cfg)),
         h('button', { class: 'btn primary big begin', onclick: beginSession, 'aria-label': 'Begin ' + card.ref }, 'Begin')));
     }
-
+    view.appendChild(renderPathBar(card));
     if (isDemo()) view.appendChild(renderDemoDeck());
-    else {
-      var rest = due.filter(function (c) { return !card || c.id !== card.id; }).slice(0, 6);
-      if (rest.length) {
-        var ul = h('ul', { class: 'queue' });
-        rest.forEach(function (c0) {
-          var c = S.syncBlock(c0, t, cfg), dd = S.describe(c, t, cfg);
-          ul.appendChild(h('li', null, h('button', { class: 'qrow', onclick: function () { jumpToCard(c); } },
-            h('span', { class: 'qref' }, c.ref), h('span', { class: 'qstage' }, dd.label))));
-        });
-        view.appendChild(h('section', { class: 'upnext' }, h('h3', null, 'Up next'), ul));
-      }
-    }
-    var info = streakInfo();
-    view.appendChild(h('section', { class: 'rhythm' }, h('h3', null, 'This week'), weekRow(info), h('p', { class: 'dim' }, streakText(info.run))));
-    if (!isDemo()) view.appendChild(h('section', { class: 'demo-cta' },
-      h('p', { class: 'dim small' }, 'Test every stage with one recitation each. Your real progress stays saved.'),
-      h('button', { class: 'btn', onclick: function () { setDemoMode(true, true); } }, 'Enter Demo mode')));
-    view.appendChild(h('p', { class: 'foot' }, card && card.translation === 'ESV' || !card ? 'ESV® Bible text © 2001 Crossway. Personal use only.' : ''));
+    else view.appendChild(h('div', { class: 'demo-cta' },
+      h('button', { class: 'btn', onclick: function () { setDemoMode(true, true); } }, 'Demo')));
   }
 
   function renderSession(card) {
@@ -1531,7 +1537,7 @@ window.SEED_VERSES = [
       study.mode === 'result' ? h('span', { class: 's-sp' }) : h('button', { class: 's-close', onclick: closeSession, 'aria-label': 'Close session' }, icon('close')),
       h('div', { class: 's-id' },
         h('h2', { class: 'ref' }, card.ref),
-        h('p', { class: 's-stage' }, study.free ? 'Free practice, ' + d.label : d.label, card.translation ? h('span', { class: 'tr' }, card.translation) : null)),
+        h('p', { class: 's-stage' }, study.free ? 'Free practice, ' + d.label : d.label)),
       isDemo() ? h('span', { class: 'demo-flag' }, 'Demo') : h('span', { class: 's-sp' })));
     if (study.banner) s.appendChild(h('div', { class: 'banner', role: 'status', onclick: function () { study.banner = ''; renderStudy(); } }, study.banner));
 
@@ -1541,7 +1547,7 @@ window.SEED_VERSES = [
       if (study.correction) s.appendChild(h('p', { class: 'corr' }, 'Say it correctly ' + study.correction.needed + (study.correction.needed === 1 ? ' time: ' : ' times: ') + study.correction.done + ' / ' + study.correction.needed));
       if (showText) s.appendChild(h('p', { class: 'verse' }, card.text));
       else if (showHint) s.appendChild(h('p', { class: 'verse hint' }, G.firstLetterHint(card.text)));
-      else s.appendChild(h('p', { class: 'verse dim prompt' }, 'Recite from memory. The verse is hidden. Use a hint if you need it.'));
+      else s.appendChild(h('p', { class: 'verse dim prompt' }, 'Recite from memory.'));
     }
 
     if (study.mode === 'listening') {
@@ -1558,7 +1564,7 @@ window.SEED_VERSES = [
         h('button', { class: 'btn mic orb', onclick: startListening, disabled: !canListen() && !study.typed, 'aria-label': 'Tap to recite' },
           icon('mic'), h('span', { class: 'orb-label' }, 'Tap to recite'))));
       var row = h('div', { class: 'actions row quiet' },
-        h('button', { class: 'btn', onclick: function () { study.hint = Math.min(2, study.hint + 1); renderStudy(); } }, study.hint === 0 ? 'Hint (first letters)' : study.hint === 1 ? 'Show verse' : 'Verse shown'),
+        h('button', { class: 'btn', onclick: function () { study.hint = Math.min(2, study.hint + 1); renderStudy(); } }, study.hint === 0 ? 'Hint' : study.hint === 1 ? 'Show verse' : 'Verse shown'),
         h('button', { class: 'btn', onclick: function () { study.typed = !study.typed; renderStudy(); } }, study.typed ? 'Hide typing' : 'Type it'),
         study.free ? h('button', { class: 'btn', onclick: function () { study.free = false; advance({ noListen: true }); } }, 'End practice') :
           h('button', { class: 'btn', onclick: function () { var n = dueCards().length; if (n > 1) { study.correction = null; advance({ noListen: true }); } else toast('No other cards are due.'); } }, 'Skip'));
@@ -1639,7 +1645,6 @@ window.SEED_VERSES = [
     clear(view);
     var t = today();
     view.appendChild(h('h2', { class: 'page-title' }, 'Verses'));
-    view.appendChild(h('p', { class: 'lede' }, cards.length + (cards.length === 1 ? ' verse' : ' verses') + ' in your deck.'));
     var form = h('form', { class: 'form', onsubmit: function (e) {
       e.preventDefault();
       var ref = f.ref.value.trim(), text = G.cleanPastedText(f.text.value), tr = f.tr.value.trim();
@@ -1725,22 +1730,16 @@ window.SEED_VERSES = [
       h('dl', { class: 'figures' },
         h('div', null, h('dt', null, 'Attempts'), h('dd', null, String(n))),
         h('div', null, h('dt', null, 'Passed'), h('dd', null, n ? pct(passes / n) : '—')))));
-    // The stages really are a sequence, so they get numbers.
-    var steps = [['learn', 'Learning'], ['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['lifetime', 'Every 4 months']], counts = {};
-    steps.forEach(function (s0) { counts[s0[0]] = 0; });
-    cards.forEach(function (c0) {
-      var d = S.describe(S.syncBlock(c0, t, cfg), t, cfg);
-      var k = d.phase === 'block' ? 'learn' : d.stage === 'recovery' ? 'daily' : d.stage;
-      if (counts[k] != null) counts[k]++;
-    });
+    var counts = { remember: 0, daily: 0, longterm: 0 };
+    cards.forEach(function (c0) { counts[pathId(S.syncBlock(c0, t, cfg), t, cfg)]++; });
     var ladder = h('ol', { class: 'ladder' });
-    steps.forEach(function (s0, i) {
-      ladder.appendChild(h('li', { class: counts[s0[0]] ? 'on' : '' },
-        h('span', { class: 'rung', 'aria-hidden': 'true' }, String(counts[s0[0]])),
-        h('span', { class: 'rname' }, s0[1]),
-        h('span', { class: 'sr' }, ': ' + counts[s0[0]] + (counts[s0[0]] === 1 ? ' verse' : ' verses'))));
+    PATH_STAGES.forEach(function (st) {
+      ladder.appendChild(h('li', { class: counts[st.id] ? 'on' : '' },
+        h('span', { class: 'rung', 'aria-hidden': 'true' }, String(counts[st.id])),
+        h('span', { class: 'rname' }, st.label),
+        h('span', { class: 'sr' }, ': ' + counts[st.id] + (counts[st.id] === 1 ? ' verse' : ' verses'))));
     });
-    view.appendChild(h('section', { class: 'panel' }, h('h3', null, 'Where your verses are'), h('p', { class: 'dim small' }, 'Each verse moves along this path as you keep it fresh.'), ladder));
+    view.appendChild(h('section', { class: 'panel' }, h('h3', null, 'Where your verses are'), ladder));
 
     var mode = h('select', { 'aria-label': 'Import mode' }, h('option', { value: 'replace' }, 'Import: replace everything'), h('option', { value: 'merge' }, 'Import: merge into current'));
     var file = h('input', { type: 'file', accept: 'application/json,.json', 'aria-label': 'Choose a backup file to import', onchange: function () { if (file.files[0]) importBackup(file.files[0], mode.value); } });
@@ -1810,7 +1809,7 @@ window.SEED_VERSES = [
     group('Demo mode');
     cur.appendChild(h('p', { class: 'dim small' },
       isDemo() ? ('Demo is ON. App date: ' + today() + (settings.demoDayOffset ? ' (shifted +' + settings.demoDayOffset + ' days)' : '') +
-        '. The 8 Philippians cards are hardcoded into different stages (2:3 day 1, 2:4 day 3, 2:5 day 5, 2:6 daily, 2:7 weekly, 2:8 monthly, 2:9 every 4 months, 2:10 failure recovery). Every required count is 1, so you can walk through all 8 cards in a row. Your real progress is stored separately and is not changed.')
+        '. The 8 Philippians cards are hardcoded into different stages (2:3 day 1, 2:4 day 3, 2:5 day 5, 2:6 daily, 2:7 weekly, 2:8 monthly, 2:9 For life, 2:10 failure recovery). Every required count is 1, so you can walk through all 8 cards in a row. Your real progress is stored separately and is not changed.')
         : 'Demo mode is off. Turning it on reseeds a separate 8-card deck so you can try every stage immediately, without touching your real progress. Every required count is 1 (not 25 or 3).'));
     cur.appendChild(h('div', { class: 'actions row' },
       isDemo()
@@ -1840,7 +1839,7 @@ window.SEED_VERSES = [
     cur.appendChild(h('div', { class: 'about' },
       h('p', null, 'Follows Chris Brauns’s “', h('a', { href: 'https://chrisbrauns.com/2015/11/system-long-term-scripture-memorization/', target: '_blank', rel: 'noopener' }, 'The System I Use for Long Term Scripture Memorization'), '” (Nov 2015).'),
       h('p', null, h('b', null, 'Repeat to remember: '), 'say the verse aloud 25 / 20 / 15 / 10 / 5 times on five consecutive days (75 total), tallying each rep. Graded loosely: the right verse, roughly the right length.'),
-      h('p', null, h('b', null, 'Review to retain: '), 'then review on a “3×5 card” — daily (60 days), weekly (to one year), monthly (3 years), then every 4 months for life. Graded strictly, word for word.'),
+      h('p', null, h('b', null, 'Review to retain: '), 'then review on a “3×5 card” — daily (60 days), weekly (to one year), monthly (3 years), then a few times a year for life. Graded strictly, word for word.'),
       h('p', null, h('b', null, 'Mistakes: '), 'a miss is corrected and then repeated correctly several times; two misses in a row (or tapping “really struggling”) re-runs the 5-day sequence.'),
       h('details', null, h('summary', null, 'Judgment calls where the article is vague'), h('ul', null,
         h('li', null, 'Daily review = 60 days (article: 45–60); monthly = 3 years (2–3); “2–3 times a year” = every 120 days.'),

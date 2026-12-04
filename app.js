@@ -757,7 +757,7 @@
       list.appendChild(h('article', { class: 'vrow' },
         h('div', { class: 'vhead' }, h('h3', { class: 'vref' }, c.ref), c.translation ? h('span', { class: 'tr' }, c.translation) : null, due ? h('span', { class: 'due' }, 'Due') : null),
         h('p', { class: 'vstage' }, d.label, h('span', { class: 'vmeta' },
-          (c.cardNumber ? 'Card ' + c.cardNumber + '. ' : '') +
+          (c.cardNumber ? ' · Card ' + c.cardNumber + '. ' : ' · ') +
           (c.memorized ? 'Memorized ' + c.memorized + '. ' : '') +
           d.detail.replace(' · ', ', '))),
         h('p', { class: 'vtext' }, c.text),

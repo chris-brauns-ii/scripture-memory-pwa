@@ -66,6 +66,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   await sleep(200);
   ok(await ev('!!document.querySelector(".hero .begin")') && !(await ev('document.body.classList.contains("in-session")')), 'today: hero card with Begin, tab bar visible');
   ok(/E2E 1:1/.test(await ev('document.querySelector(".ref").textContent')), 'block test card is first on Today');
+  await ev('window.__sm.state().settings.autoListen=false');   // the classic tests below drive the mic by hand
   await ev('document.querySelector(".hero .begin").click()');
   ok(await ev('document.body.classList.contains("in-session")') && !!(await ev('document.querySelector(".btn.mic.orb")')), 'Begin opens the full-screen session with the orb button');
   ok(!(await ev('document.querySelector(".verse") && !document.querySelector(".verse").classList.contains("prompt") && !document.querySelector(".verse").classList.contains("hint")')), 'day-1 block hides the verse text while reciting');
@@ -84,7 +85,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   await ev('window.__sm.state().settings.autoListen=false; document.querySelector(".btn.mic").click()');
   await sleep(600);
   ok(await ev('window.__sm.state().study.mode') === 'listening', 'speech: listening state after tapping mic (interim results streaming)');
-  ok(!(await ev('!!document.querySelector(".verse")')) && /Listening/.test(await ev('document.body.innerText')), 'speech: verse text is hidden and the listening orb is shown');
+  ok(!(await ev('!!document.querySelector(".verse:not(.prompt)")')) && /Listening/.test(await ev('document.body.innerText')), 'speech: verse text is hidden and the listening orb is shown');
   await sleep(2600);
   ok(await ev('window.__sm.state().cards[0].blockReps') === 1 && await ev('window.__sm.state().study.mode') !== 'result' && !(await ev('!!document.querySelector(".result")')), 'speech: ends on ~1.5 s silence, graded and counted, no result panel');
   await ev('window.__sm.state().cards[0].blockReps=0; window.__sm.nextPressed()');
@@ -94,18 +95,21 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   // ---- block phase: loose grading + live tally, no pass result panel
   await ev('window.__sm.gradeAttempt("let each of you look not only")');                       // wrong verse
   ok(await ev('window.__sm.state().cards[0].blockReps') === 0, 'block: wrong verse not counted');
-  ok(await ev('!!document.querySelector(".result.compact")') && /Too short|Wrong or too-different|Nothing heard/.test(await ev('document.body.innerText')), 'block: compact fail shows a short reason');
+  ok(!(await ev('!!document.querySelector(".result")')) && /Too short|Wrong or too-different|Nothing heard/.test(await ev('document.querySelector(".s-status").textContent')), 'block: miss shows a short reason inline, no result screen');
   ok(!(/Match |Heard:/.test(await ev('document.body.innerText'))), 'block: fail has no percent line or heard quote');
-  ok(await ev('!!document.querySelector(".tally-live .tally-miss")'), 'block: live tally adds a miss mark');
-  await ev('[...document.querySelectorAll("button")].find(b=>/Try again/.test(b.textContent)).click()');
-  await sleep(250);
+  ok(await ev('document.querySelectorAll(".tm-row .tm-fail").length') >= 1, 'block: the tally row adds an outlined miss mark');
+  await sleep(2100);
+  ok(await ev('window.__sm.state().study.mode') === 'listening', 'block: after a miss the mic restarts by itself (no Try again tap)');
   await ev(`window.__sm.gradeAttempt(${JSON.stringify(V[3].toLowerCase().replace(/[,.]/g, ''))})`);
   ok(await ev('window.__sm.state().cards[0].blockReps') === 1, 'block: correct recitation counted (1/25)');
   await sleep(250);
   ok(await ev('window.__sm.state().study.mode') === 'listening', 'block: pass skips the result panel and restarts listening');
   ok(!(await ev('!!document.querySelector(".result")')), 'block: no result panel after a pass');
   ok(!(/Match |Counted/.test(await ev('document.body.innerText'))), 'block: no percent-match or Counted copy after a pass');
-  ok(await ev('!!document.querySelector(".tally-live")') && await ev('document.querySelectorAll(".tally-live .tally-one, .tally-live .tally-five").length') >= 1, 'block: live tally shows the new pass mark');
+  ok(await ev('document.querySelectorAll(".tm-row .tm-new").length') >= 1, 'block: the tally row shows a green new-verse mark');
+  const newBg = await ev('getComputedStyle(document.querySelector(".tm-new")).backgroundColor');
+  const accentBg = await ev('(()=>{const e=document.createElement("i");e.style.color="var(--color-accent)";document.body.appendChild(e);const c=getComputedStyle(e).color;e.remove();return c})()');
+  ok(newBg === accentBg, 'tally: new-verse marks use the Garden accent green (' + newBg + ')');
   for (let i = 0; i < 24; i++) { await ev(`window.__sm.gradeAttempt(${JSON.stringify(V[3])})`); }
   ok(await ev('window.__sm.state().cards[0].blockReps') === 25, 'block: 25 reps reached on day 1');
   ok(/Day 1 complete/.test(await ev('document.body.innerText')), 'block: day-complete toast');
@@ -146,7 +150,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   await ev(`(()=>{const c=window.__sm.state().cards.find(x=>x.ref==="Philippians 2:6"); window.__sm.state().study.cardId=c.id; window.__sm.state().study.correction=null; window.__sm.state().study.free=false; window.__sm.setTab("study")})()`);
   const rc = await ev('window.__sm.state().cards.find(c=>c.id===window.__sm.state().study.cardId)');
   ok(rc.ref === 'Philippians 2:6' && rc.phase === 'review', 'review tests run on the daily-review card (2:6)');
-  ok(!(await ev('!!document.querySelector(".tally-live")')), 'review: Daily/Long Term sessions have no live tally row');
+  ok(await ev('!!document.querySelector(".tm-row")') && !(await ev('!!document.querySelector(".result")')), 'review: same persistent recite view, no result screen');
   const target = await ev(`window.SEED_VERSES.find(v=>v.id===${JSON.stringify(rc.id)}).text`);
   // fail with a swapped word
   const words = target.split(' '); words[2] = 'banana';
@@ -214,6 +218,76 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(!(await ev('document.body.classList.contains("in-session")')) && await ev('!!document.querySelector(".hero .begin")'), 'closing the session returns to Today');
   await ev('window.__sm.setDemoMode(false)');
 
+  // ---- autonomous practice: start once, keep reciting; one persistent view; scheduling unchanged
+  const AP = await ev(`(()=>{
+    const sm=window.__sm, t=sm.state(), today=Scheduler.today(t.settings.dayOffset||0);
+    const lt=t.cards.filter(c=>c.phase==='review');
+    lt.forEach((c,i)=>{ c.due = i<2 ? today : '2099-12-01'; });
+    Store.saveCards(t.cards, false);
+    t.settings.autoListen=true; t.study.cardId=null; t.study.lastCardId=null; t.study.endless=false; t.study.endlessSeen=[];
+    t.study.inSession=false; t.study.correction=null; t.study.result=null; t.study.mode='idle'; t.study.paused=false; t.study.marks=[];
+    sm.goToday();
+    const A=t.cards.find(c=>c.id===t.study.cardId);
+    const B=t.cards.filter(c=>c.phase==='review' && Scheduler.isDue(c,today) && c.id!==A.id)[0];
+    return { today, A: JSON.parse(JSON.stringify(A)), B: JSON.parse(JSON.stringify(B)), dueIds: t.cards.filter(c=>Scheduler.isDue(c,today)).map(c=>c.id) };
+  })()`);
+  ok(AP.dueIds.length === 2 && AP.A && AP.B, 'autopilot: setup has exactly two verses due (' + AP.A.ref + ', ' + AP.B.ref + ')');
+  const startedBefore = await ev('window.__fakeSpeech.started');
+  await ev('window.__fakeSpeech.say = ' + JSON.stringify(AP.A.text));
+  await ev('document.querySelector(".hero .begin").click()');
+  await sleep(300);
+  ok(await ev('window.__sm.state().study.mode') === 'listening' && await ev('window.__fakeSpeech.started') === startedBefore + 1, 'autopilot: Begin starts listening by itself');
+  await ev(`(()=>{ document.getElementById('recite').__tag = 'same-node'; window.__viewMut = 0; new MutationObserver(m => { window.__viewMut += m.length; }).observe(document.getElementById('view'), { childList: true }); })()`);
+  // pause / resume
+  await ev('[...document.querySelectorAll(".actions button")].find(b=>b.textContent==="Pause").click()');
+  await sleep(150);
+  ok(await ev('window.__sm.state().study.mode') === 'idle' && await ev('window.__sm.state().study.paused') === true && await ev('document.querySelector(".rorb").classList.contains("is-paused")'), 'autopilot: Pause stops the mic and shows a paused control');
+  await sleep(600);
+  ok(await ev('window.__sm.state().study.mode') === 'idle', 'autopilot: stays paused (no surprise listening)');
+  await ev('[...document.querySelectorAll(".actions button")].find(b=>b.textContent==="Resume").click()');
+  await sleep(150);
+  ok(await ev('window.__sm.state().study.mode') === 'listening' && await ev('window.__sm.state().study.paused') === false, 'autopilot: Resume listens again');
+  // the real mic path grades A on its own and moves to B with no taps
+  let moved = false;
+  for (let i = 0; i < 60 && !moved; i++) { await sleep(150); moved = (await ev('window.__sm.state().study.cardId')) !== AP.A.id; }
+  ok(moved, 'autopilot: a correct recitation auto-advances to the next verse');
+  await ev('window.__fakeSpeech.say = ""');
+  const Aafter = await ev(`window.__sm.state().cards.find(c=>c.id===${JSON.stringify(AP.A.id)})`);
+  const Aexp = await ev(`Scheduler.recordReview(${JSON.stringify(AP.A)}, ${JSON.stringify(AP.today)}, true).card.due`);
+  ok(Aafter.due === Aexp && Aafter.due > AP.today, 'autopilot: the pass rescheduled the first verse exactly as recordReview does (' + Aafter.due + ')');
+  ok(await ev('window.__sm.state().study.cardId') === AP.B.id && /\d/.test(await ev('document.querySelector(".session .cite").textContent')), 'autopilot: the next verse is up');
+  ok(await ev('document.querySelectorAll(".tm-row .tm-review").length') === 1 && await ev('document.querySelectorAll(".tm-row .tm-new").length') === 0, 'autopilot: the pass added one review mark');
+  const revBg = await ev('getComputedStyle(document.querySelector(".tm-review")).backgroundColor');
+  ok(revBg !== newBg, 'tally: review marks are a different Garden colour from new-verse marks (' + revBg + ' vs ' + newBg + ')');
+  await sleep(400);
+  ok(await ev('window.__sm.state().study.mode') === 'listening', 'autopilot: the mic is already listening for the next verse');
+  // a miss on B: inline diff, outlined mark, tone only, then the correction rule runs hands-free
+  await ev('window.__sm.gradeAttempt("totally wrong words here")');
+  await sleep(150);
+  ok(await ev('!!document.querySelector(".s-prompt .diff .w.bad")') && !(await ev('!!document.querySelector(".result, .verdict")')), 'autopilot: a miss shows the word-diff inline, no report screen');
+  ok(await ev('document.querySelectorAll(".tm-row .tm-fail").length') === 1 && await ev('getComputedStyle(document.querySelector(".tm-fail")).backgroundColor') === 'rgba(0, 0, 0, 0)', 'tally: a miss is an outlined, unfilled mark');
+  ok(await ev('document.querySelector(".rorb").classList.contains("is-bad")'), 'autopilot: the orb shows the miss without leaving the view');
+  await sleep(3700);
+  const Bafter = await ev(`window.__sm.state().cards.find(c=>c.id===${JSON.stringify(AP.B.id)})`);
+  const Bexp = await ev(`Scheduler.recordReview(${JSON.stringify(AP.B)}, ${JSON.stringify(AP.today)}, false).card`);
+  ok(Bafter.due === Bexp.due && Bafter.consecutiveFails === 1 && JSON.stringify(Bafter.pendingCorrection) === JSON.stringify(Bexp.pendingCorrection), 'autopilot: the miss is scheduled exactly as recordReview does (due ' + Bafter.due + ')');
+  ok(await ev('window.__sm.state().study.cardId') === AP.B.id && await ev('window.__sm.state().study.correction.needed') === 3, 'autopilot: after the diff the same verse returns for the correct repeats, no tap');
+  ok(/Say it correctly 3 times: 0 \/ 3/.test(await ev('document.querySelector(".s-count").textContent')), 'autopilot: correction progress is shown in the same slot');
+  ok(await ev('window.__sm.state().study.mode') === 'listening' || await ev('window.__sm.state().study.mode') === 'idle', 'autopilot: listening resumes for the repeats');
+  const mutBeforeEnd = await ev('window.__viewMut');
+  ok(await ev('document.getElementById("recite").__tag') === 'same-node', 'no flicker: the same recite view node is still mounted after verse 1 -> verse 2 and the miss');
+  await ev(`window.__sm.gradeAttempt(${JSON.stringify(AP.B.text)})`); await sleep(950);
+  ok(await ev('document.getElementById("recite").__tag') === 'same-node', 'no flicker: still the same view node during the correct repeats');
+  for (let i = 0; i < 2; i++) { await ev(`window.__sm.gradeAttempt(${JSON.stringify(AP.B.text)})`); await sleep(950); }
+  ok(await ev('!!document.querySelector(".hero.done")') && await ev('!document.querySelector("#recite")'), 'autopilot: when the queue is done it flows straight to the all-done screen');
+  ok(await ev('[...document.querySelectorAll(".hero.done button")].some(b=>b.textContent==="Endless review")'), 'autopilot: all-done offers Endless review');
+  const Bend = await ev(`window.__sm.state().cards.find(c=>c.id===${JSON.stringify(AP.B.id)})`);
+  ok(Bend.due === Bexp.due && Bend.consecutiveFails === 1 && Bend.pendingCorrection == null, 'autopilot: correct repeats cleared the recovery without moving the due date');
+  const corrLog = await ev(`window.__sm.state().log.filter(e=>e.cardId===${JSON.stringify(AP.B.id)} && e.phase==='correction' && e.grade==='pass').length`);
+  ok(corrLog === 3, 'autopilot: three correction passes were logged');
+  ok(mutBeforeEnd === 0, 'no flicker: #view children were never replaced between verses (' + mutBeforeEnd + ' changes)');
+  await ev('window.__sm.state().settings.autoListen=false');
+
   // ---- endless mode: entry after the day's queue is done; dues never move; stop; no repeats
   await ev(`(()=>{
     const sm=window.__sm, t=sm.state();
@@ -230,7 +304,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   await ev('document.querySelector(".hero.done .begin").click()');
   await sleep(200);
   ok(await ev('!!document.querySelector(".session")') && await ev('document.querySelector(".s-close").textContent') === 'Stop', 'endless: session shows a Stop control');
-  ok(await ev('document.querySelector(".s-close").getAttribute("aria-label")') === 'Stop endless review', 'endless: Stop is labeled as leaving endless review');
+  ok(await ev('document.querySelector(".s-close").getAttribute("aria-label")') === 'Stop session', 'endless: Stop is labeled for assistive tech');
   ok(await ev('/Endless review/.test((document.querySelector(".mast-meta")||{}).textContent||"")'), 'endless: session is labeled Endless review');
   ok(await ev('!!document.querySelector(".verse.prompt")') && !(await ev('!!document.querySelector(".session .verse:not(.dim):not(.hint)")')), 'endless: verse text stays hidden while reciting');
 
@@ -246,7 +320,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   await sleep(200);
   ok(await ev('window.__sm.state().study.mode') === 'result', 'endless: a miss shows the word-diff result');
   ok(await ev('!window.__sm.state().study.correction'), 'endless: a miss does not start a correction loop');
-  ok(await ev('[...document.querySelectorAll(".session button")].some(b=>b.textContent==="Next verse")'), 'endless: miss offers Next verse, not a schedule-changing continue');
+  ok(await ev('!!document.querySelector(".s-prompt .diff")') && !(await ev('!!document.querySelector(".result")')), 'endless: miss shows the word-diff inline in the same view');
   await ev('window.__sm.nextPressed()');
   await sleep(200);
   ok(await ev('JSON.stringify(window.__sm.state().cards.map(c=>({id:c.id,due:c.due,lastAttempt:c.lastAttempt||null,reviewCount:c.reviewCount||0,consecutiveFails:c.consecutiveFails||0,phase:c.phase,pending:c.pendingCorrection||null})))') === dueSnap, 'endless: a miss does not change due dates or review fields');
@@ -278,7 +352,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(await ev('JSON.stringify(window.__sm.state().cards.map(c=>({id:c.id,due:c.due,lastAttempt:c.lastAttempt||null,reviewCount:c.reviewCount||0,consecutiveFails:c.consecutiveFails||0,phase:c.phase,pending:c.pendingCorrection||null})))') === dueSnap, 'endless: Stop does not touch due dates');
 
   ok(await ev('document.fonts.ready.then(()=>document.fonts.check("16px Newsreader") && document.fonts.check("16px Vollkorn") && document.fonts.check("16px Hanken Grotesk"))'), 'self-hosted Newsreader, Vollkorn and Hanken Grotesk are loaded');
-  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v11"))'), 'service worker cache is sm-v11 (includes fonts)');
+  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v12"))'), 'service worker cache is sm-v12 (includes fonts)');
   ok(errors.length === 0, 'no JS errors/console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(fails ? `\n${fails} FAILED` : '\nAll e2e checks passed');
   ws.close(); ch.kill(); await sleep(300); try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}

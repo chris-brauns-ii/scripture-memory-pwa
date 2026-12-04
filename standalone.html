@@ -1053,6 +1053,114 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--color-accen
   .srow input[type="checkbox"]::after { transition: none; }
 }
 
+
+/* ---------- Autonomous recite view (sm-v12): one persistent view, stable dimensions ---------- */
+.session .s-ref { min-height: 96px; }
+.session .s-ref > .ref { margin: 0; }
+.session > .s-stage { margin-top: var(--space-xs); min-height: 24px; }
+.session .banner { margin: var(--space-sm) 0 0; }
+.s-pips { min-height: 48px; margin-top: var(--space-sm); display: flex; align-items: center; }
+.s-pips.off, .s-restart.off { visibility: hidden; }
+.s-count {
+  min-height: 48px;
+  margin: var(--space-xs) 0 0;
+  font-size: var(--text-sm);
+  color: var(--color-ink-2);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.s-count.corr { color: var(--color-error); }
+
+/* Session tally row: green = new verse, ochre = review, outlined = miss */
+.tm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  height: 64px;
+  margin-top: var(--space-sm);
+  overflow: hidden;
+}
+.tm {
+  display: block;
+  flex: 0 0 auto;
+  width: 8px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  box-sizing: border-box;
+}
+.tm-new { background: var(--color-accent); }
+.tm-review { background: var(--color-warn); }
+.tm-fail { background: transparent; border: 2px solid var(--color-error); opacity: 0.55; }
+.tm-more {
+  align-self: center;
+  font-size: var(--text-xs);
+  color: var(--color-ink-2);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.tm-pop { animation: mark-in 220ms ease-out both; }
+
+.s-prompt {
+  height: 168px;
+  margin-top: var(--space-md);
+  overflow-y: auto;
+}
+.s-prompt .prompt { margin-top: 0; }
+.s-prompt .diff { margin: 0; font-size: var(--text-base); line-height: var(--leading-normal); }
+.s-status {
+  min-height: 48px;
+  margin-top: var(--space-xs);
+  max-width: 32em;
+  font-family: var(--font-verse);
+  font-style: italic;
+  font-size: var(--text-base);
+  line-height: var(--leading-snug);
+  color: var(--color-ink-2);
+}
+.s-status.bad, .s-status.msg { font-family: var(--font-body); font-style: normal; font-size: var(--text-sm); color: var(--color-error); }
+.modelmsg:empty { display: none; }
+
+.rorb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xs);
+  width: 100%;
+  min-height: 56px;
+  transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
+}
+.rorb-ico { display: inline-flex; width: 20px; height: 20px; }
+.rorb-ico svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.rorb.is-idle, .rorb.is-ok { background: var(--color-accent); color: var(--color-accent-ink); }
+.rorb.is-live { background: var(--color-ink); color: var(--color-paper); }
+.rorb.is-live .rorb-ico { animation: rorb-pulse 1.4s ease-in-out infinite; }
+.rorb.is-bad { background: var(--color-error); color: var(--color-accent-ink); }
+.rorb.is-paused { background: transparent; color: var(--color-ink); box-shadow: inset 0 0 0 2px var(--color-ink); }
+.rorb:disabled { cursor: default; pointer-events: none; }
+@keyframes rorb-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+.session .foot { display: block; min-height: 24px; }
+.s-prompt .diff .w { border: 0; padding: 0 var(--space-3xs); font: inherit; cursor: pointer; }
+.s-prompt .diff span.w { cursor: default; }
+
+/* Compact vertical rhythm so the whole recite view fits one 390x844 screen without scrolling */
+.session { padding-top: max(var(--space-md), env(safe-area-inset-top)); padding-bottom: max(var(--space-md), env(safe-area-inset-bottom)); }
+.session .s-top { margin-bottom: var(--space-sm); }
+.session .s-ref { min-height: 88px; }
+.session .s-pips { min-height: 40px; margin-top: var(--space-xs); }
+.session .s-count { min-height: 44px; margin-top: var(--space-2xs); }
+.session .tm-row { height: 56px; margin-top: var(--space-xs); }
+.session .s-prompt { height: 136px; margin-top: var(--space-xs); }
+.session .s-status { min-height: 44px; margin-top: var(--space-2xs); }
+.session .stage-orb { padding-top: var(--space-sm); }
+.session .actions.quiet { margin-top: var(--space-sm); }
+.session .s-restart { margin-top: 0; }
+.session .foot { margin-top: var(--space-xs); min-height: 20px; }
+body.in-session #view { padding: 0; }
+.btn.rorb { min-height: 56px; }
+.session .s-prompt { height: 128px; }
+.s-status.note { font-family: var(--font-body); font-style: normal; font-size: var(--text-sm); color: var(--color-accent); }
+.tm-pop { animation: mark-in 220ms ease-out backwards; }
+
 </style>
 </head>
 <body data-sky="night" data-mood="idle">
@@ -3653,11 +3761,15 @@ window.LIBRARY_VERSES = [
     setTimeout(function () { t.classList.add('out'); setTimeout(function () { t.remove(); }, 400); }, ms || 2600);
   }
   var LISTEN_GAP_MS = 150;
-  var REVIEW_PASS_HOLD_MS = 800;
+  var REVIEW_PASS_HOLD_MS = 700;
+  var FAIL_HOLD_MS = 3500;        // word-diff stays inline this long after a strict miss
+  var BLOCK_FAIL_HOLD_MS = 1800;  // short reason stays inline this long after a New Verses miss
+  var FLASH_MS = 650;             // orb shows the verdict this long after a New Verses rep
+  var MARK_CAP = 48;              // newest marks kept in the session tally row
 
   function listenSoon(ms) {
     clearTimeout(study.timer);
-    if (!settings.autoListen || !canListen() || tab !== 'study') return;
+    if (!settings.autoListen || !canListen() || tab !== 'study' || study.paused) return;
     study.timer = setTimeout(function () {
       if (study.mode === 'idle' && tab === 'study') startListening();
     }, ms == null ? LISTEN_GAP_MS : ms);
@@ -3708,20 +3820,6 @@ window.LIBRARY_VERSES = [
       h('span', { class: 'tally-date' }, date),
       tallyMarks(pass, fail, pulseLast));
   }
-  function todayCountsFor(card) {
-    var day = mdy(new Date()), pass = 0, fail = 0;
-    if (card) log.forEach(function (e) {
-      if ((e.cardId && e.cardId === card.id) || (!e.cardId && e.ref === card.ref)) {
-        if (mdy(new Date(e.ts)) === day) { if (e.grade === 'pass') pass++; else fail++; }
-      }
-    });
-    return { date: day, pass: pass, fail: fail };
-  }
-  function liveTally(card) {
-    var c = todayCountsFor(card);
-    var pulse = study.tallyPulse && (Date.now() - study.tallyPulse < 700);
-    return h('div', { class: 'tally-live' }, tallyDayRow(c.date, c.pass, c.fail, pulse));
-  }
   function groupHistory(entries) {
     var map = {}, order = [];
     (entries || []).forEach(function (e) {
@@ -3751,7 +3849,7 @@ window.LIBRARY_VERSES = [
   // ---------- study session ----------
   var study = { cardId: null, lastCardId: null, mode: 'idle', result: null, correction: null, hint: 0, sess: null,
     interim: '', msg: '', typed: false, timer: null, free: false, banner: '', modelMsg: '', inSession: false,
-    endless: false, endlessSeen: [] };
+    endless: false, endlessSeen: [], marks: [], paused: false, idleRetries: 0, flashUntil: 0, flashKind: '', note: '', noteTimer: null };
 
   function dueCards() { var t = today(), cfg = schedCfg(); return cards.filter(function (c) { return S.isDue(c, t, cfg); }); }
   function longTermCards() {
@@ -3805,7 +3903,10 @@ window.LIBRARY_VERSES = [
     var next = pickNext();
     resetCardUi();
     study.cardId = next ? next.id : null;
-    if (!next) study.inSession = false;
+    if (!next) {
+      study.inSession = false; study.marks = []; study.paused = false; study.typed = false; study.idleRetries = 0;
+      if (study.note) { toast(study.note, 3500); study.note = ''; clearTimeout(study.noteTimer); }
+    }
     if (next && S.inRecovery(next) && !study.correction) {
       study.correction = { needed: next.pendingCorrection.needed, done: next.pendingCorrection.done };
     }
@@ -3835,10 +3936,19 @@ window.LIBRARY_VERSES = [
       },
       onDone: function (text, reason) {
         study.sess = null;
-        if (!text) { study.mode = 'idle'; study.msg = reason === 'no-speech' ? "I didn't hear anything. Tap the mic and try again." : 'No words recognised. Try again.'; renderStudy(); return; }
+        if (!text) {
+          study.mode = 'idle';
+          // Hands-free: quietly listen again a few times, then pause so a silent car does not loop forever.
+          if (++study.idleRetries >= 3) { study.paused = true; study.msg = 'Paused after a few quiet tries. Tap to continue.'; }
+          else study.msg = '';
+          renderStudy();
+          if (!study.paused) listenSoon(900);
+          return;
+        }
+        study.idleRetries = 0;
         gradeAttempt(text, settings.engine);
       },
-      onError: function (m) { study.sess = null; study.mode = 'idle'; study.typed = true; study.msg = m; renderStudy(); }
+      onError: function (m) { study.sess = null; study.mode = 'idle'; study.typed = true; study.paused = true; study.msg = m; renderStudy(); }
     });
     renderStudy();
   }
@@ -3849,12 +3959,35 @@ window.LIBRARY_VERSES = [
     log.push(e); saveLog();
   }
 
+  function markKind(card) { return card && card.phase === 'block' ? 'new' : 'review'; }
+  function addMark(kind) { study.marks.push({ k: kind }); study.markPulse = true; return study.marks.length - 1; }
+  function flash(kind) {
+    study.flashUntil = Date.now() + FLASH_MS; study.flashKind = kind;
+    setTimeout(function () { if (study.flashUntil && Date.now() >= study.flashUntil) { study.flashUntil = 0; if (tab === 'study' && rvAttached() && study.mode !== 'result') updateRecite(currentCard()); } }, FLASH_MS + 20);
+  }
+  // Session events (day complete, back to day 1) show in the status slot instead of a toast that would cover the controls.
+  function note(msg, ms) {
+    study.note = msg; clearTimeout(study.noteTimer);
+    study.noteTimer = setTimeout(function () { study.note = ''; if (tab === 'study' && rvAttached() && currentCard()) updateRecite(currentCard()); }, ms || 2500);
+    if (tab === 'study' && rvAttached() && currentCard() && study.mode !== 'result') updateRecite(currentCard());
+  }
+  function autoAdvance() { if (study.mode === 'result') nextPressed(); }
+  function resumeAfterBlockFail() {
+    if (study.mode !== 'result') return;
+    study.result = null; study.mode = 'idle'; study.msg = '';
+    renderStudy();
+    listenSoon(LISTEN_GAP_MS);
+  }
+
   function gradeAttempt(text, via) {
     unlockAudio();
     if (study.sess) { study.sess.cancel(); study.sess = null; }
     var card = currentCard(); if (!card) return;
+    clearTimeout(study.timer);
     var t = today();
     study.inSession = true;
+    study.idleRetries = 0;
+    study.flashUntil = 0;
     var kind = study.endless ? 'endless' : study.free ? 'practice' : study.correction ? 'correction' : card.phase === 'block' ? 'block' : 'review';
     study.mode = 'result';
     if (kind === 'block') {
@@ -3865,48 +3998,59 @@ window.LIBRARY_VERSES = [
       logAttempt({ ts: nowIso(), cardId: card.id, ref: card.ref, phase: 'block', transcript: text, grade: g.pass ? 'pass' : 'fail',
         errors: 0, overridden: [], detail: 'day ' + card.blockDay + ' rep ' + out.card.blockReps + '/' + S.blockTarget(out.card, schedCfg()) +
           ' sim ' + g.similarity + ' len ' + g.lengthRatio + (g.reasons.length ? ' (' + g.reasons.join('; ') + ')' : ''), via: via });
-      study.tallyPulse = Date.now();
+      addMark(g.pass ? 'new' : 'fail');
       study.hint = 0;
       if (g.pass) {
         study.result = null;
         study.mode = 'idle';
+        flash('ok');
         if (out.graduated) {
-          toast(card.ref + ' finished the 5-day sequence (75 reps) and moves to daily review.', 2500);
+          note(card.ref + ' finished the 5-day sequence (75 reps) and moves to daily review.', 3500);
           advance();
         } else if (out.dayComplete) {
-          toast('Day ' + card.blockDay + ' complete for ' + card.ref + '. Day ' + (card.blockDay + 1) + ' (' + schedCfg().blockTargets[card.blockDay] + ' reps) opens tomorrow.', 2500);
+          note('Day ' + card.blockDay + ' complete for ' + card.ref + '. Day ' + (card.blockDay + 1) + ' (' + schedCfg().blockTargets[card.blockDay] + ' reps) opens tomorrow.', 3500);
           advance();
         } else {
           renderStudy();
           listenSoon(LISTEN_GAP_MS);
         }
       } else {
-        study.mode = 'result';
         study.result = { kind: kind, text: text, loose: g, out: out, committed: true, day: card.blockDay };
         renderStudy();
+        study.timer = setTimeout(resumeAfterBlockFail, BLOCK_FAIL_HOLD_MS);
       }
       return;
     }
+    // Strict kinds (review, correction, endless, practice): one result, shown inline, then auto-advance.
     var d = G.gradeStrict(text, card.text, []);
-    study.result = { kind: kind, text: text, diff: d, overridden: [], committed: false, via: via, peeked: study.hint >= 2 };
+    var r = { kind: kind, text: text, diff: d, overridden: [], committed: false, via: via, peeked: study.hint >= 2, stamp: Date.now() };
+    study.result = r;
     playGradeSound(d.pass);
+    if (d.pass) { commitResult(); r.markIdx = addMark(markKind(card)); }
+    else r.markIdx = addMark('fail');
     renderStudy();
-    if (d.pass) study.timer = setTimeout(function () { if (study.mode === 'result') nextPressed(); }, REVIEW_PASS_HOLD_MS);
+    study.timer = setTimeout(autoAdvance, d.pass ? REVIEW_PASS_HOLD_MS : FAIL_HOLD_MS);
   }
 
   function currentSummary() { var r = study.result; return G.summarize(r.diff.ops, r.overridden); }
 
   function toggleOverride(id) {
-    var r = study.result; if (!r || r.committed) return;
+    var r = study.result; if (!r || r.committed || !r.diff) return;
     clearTimeout(study.timer);
     var before = currentSummary().pass;
     var i = r.overridden.indexOf(id);
     if (i >= 0) r.overridden.splice(i, 1); else r.overridden.push(id);
     var after = currentSummary().pass;
     if (before !== after) playGradeSound(after);
-    renderStudy();
-    if (after && !before) {
-      study.timer = setTimeout(function () { if (study.mode === 'result') nextPressed(); }, REVIEW_PASS_HOLD_MS);
+    if (after) {
+      var card = currentCard();
+      commitResult();
+      if (r.markIdx != null && study.marks[r.markIdx]) study.marks[r.markIdx].k = markKind(card);
+      renderStudy();
+      study.timer = setTimeout(autoAdvance, REVIEW_PASS_HOLD_MS);
+    } else {
+      renderStudy();
+      study.timer = setTimeout(autoAdvance, FAIL_HOLD_MS + 1000);
     }
   }
 
@@ -3925,7 +4069,7 @@ window.LIBRARY_VERSES = [
       if (!pass && !out.backToBlock && out.card.pendingCorrection) {
         study.correction = { needed: out.card.pendingCorrection.needed, done: out.card.pendingCorrection.done };
       }
-      if (out.backToBlock) { study.correction = null; toast('Two misses in a row — ' + card.ref + ' goes back to the 5-day sequence (day 1).', 4000); }
+      if (out.backToBlock) { study.correction = null; note('Two misses in a row — ' + card.ref + ' goes back to the 5-day sequence (day 1).', 4000); }
       detail += pass ? '; next due ' + out.card.due + ' (' + out.stage + ', +' + out.intervalDays + 'd)' : (out.backToBlock ? '; back to block day 1' : '; reset to daily, due ' + out.card.due);
     } else if (r.kind === 'correction') {
       var cout = S.recordCorrection(card, pass);
@@ -3944,6 +4088,14 @@ window.LIBRARY_VERSES = [
     if (r && !r.committed) commitResult();
     study.banner = study.banner; // keep banner into next card
     advance();
+  }
+
+  /** Save an attempt that is still being shown (miss word-diff) before the session is left. */
+  function settlePending() {
+    clearTimeout(study.timer);
+    var r = study.result;
+    if (r && !r.committed && r.diff && currentCard()) commitResult();
+    study.result = null;
   }
 
   function retryNoCount() {
@@ -4030,10 +4182,16 @@ window.LIBRARY_VERSES = [
     study.cardId = c.id;
     study.correction = S.inRecovery(c) ? { needed: c.pendingCorrection.needed, done: c.pendingCorrection.done } : null;
     resetCardUi();
+    if (!study.inSession) { study.marks = []; study.paused = false; }
     study.inSession = true;
     if (tab !== 'study') { tab = 'study'; setTab(); } else renderStudy();
   }
-  function beginSession() { study.inSession = true; study.msg = ''; renderStudy(); window.scrollTo(0, 0); }
+  function beginSession() {
+    study.inSession = true; study.msg = ''; study.marks = []; study.paused = false; study.idleRetries = 0;
+    renderStudy(); window.scrollTo(0, 0);
+    // Start listening inside the tap so the browser lets the mic open; the rest of the session runs itself.
+    if (settings.autoListen && canListen()) startListening();
+  }
   function startEndless() {
     if (!longTermCards().length) { toast('No long-term verses to review.'); return; }
     study.endless = true;
@@ -4048,13 +4206,16 @@ window.LIBRARY_VERSES = [
     study.cardId = next.id;
     resetCardUi();
     study.inSession = true;
+    study.marks = []; study.paused = false; study.idleRetries = 0;
     tab = 'study';
     setTab();
     window.scrollTo(0, 0);
+    if (settings.autoListen && canListen()) startListening();
   }
   function stopEndless() {
     if (study.sess) { study.sess.cancel(); study.sess = null; }
-    clearTimeout(study.timer); Speech.releaseStream();
+    settlePending(); Speech.releaseStream();
+    study.marks = []; study.paused = false; study.typed = false;
     study.endless = false;
     study.endlessSeen = [];
     study.free = false;
@@ -4071,8 +4232,8 @@ window.LIBRARY_VERSES = [
   function closeSession() {
     if (study.endless) { stopEndless(); return; }
     if (study.sess) { study.sess.cancel(); study.sess = null; }
-    clearTimeout(study.timer); Speech.releaseStream();
-    if (study.mode === 'listening') study.mode = 'idle';
+    settlePending(); Speech.releaseStream();
+    study.marks = []; study.paused = false; study.typed = false; study.mode = 'idle';
     study.inSession = false; study.msg = ''; study.hint = 0;
     if (study.free) { study.free = false; study.cardId = null; }
     setTab();
@@ -4116,10 +4277,15 @@ window.LIBRARY_VERSES = [
 
   function renderStudy() {
     if (tab !== 'study') return;
-    clear(view);
     var card = currentCard();
     if (isSession() && !card) study.inSession = false;
-    if (isSession() && card) renderSession(card); else renderToday(card);
+    if (isSession() && card) {
+      // One persistent recite view: mount once, then update text, marks and orb in place between verses.
+      if (!rvAttached()) { clear(view); rv = mountRecite(); view.appendChild(rv.root); }
+      updateRecite(card);
+    } else {
+      rv = null; clear(view); renderToday(card);
+    }
     applyChrome();
   }
 
@@ -4164,67 +4330,201 @@ window.LIBRARY_VERSES = [
       h('button', { class: 'btn', onclick: function () { setDemoMode(true, true); } }, 'Demo')));
   }
 
-  function renderSession(card) {
-    var t = today(), cfg = schedCfg(), d = S.describe(card, t, cfg);
+  // ---------- persistent recite view ----------
+  var rv = null;
+  function rvAttached() { return !!(rv && rv.root && rv.root.parentNode === view); }
+
+  function orbPressed() {
+    if (study.mode === 'listening') stopListening();
+    else if (study.mode === 'idle') { study.paused = false; study.idleRetries = 0; study.msg = ''; startListening(); }
+  }
+  function pauseAuto() {
+    study.paused = true;
+    clearTimeout(study.timer);
+    if (study.sess) { study.sess.cancel(); study.sess = null; }
+    if (study.mode === 'listening') study.mode = 'idle';
+  }
+  function togglePause() {
+    if (study.paused) { study.paused = false; study.idleRetries = 0; study.msg = ''; renderStudy(); if (study.mode === 'idle') startListening(); return; }
+    if (study.mode === 'result') { study.paused = true; nextPressed(); return; }
+    pauseAuto(); renderStudy();
+  }
+  function skipCard() {
+    if (study.mode === 'result') return;
+    if (study.endless) { advance(); return; }
+    if (study.free) { study.free = false; advance(); return; }
+    if (dueCards().length > 1) { study.correction = null; advance(); } else toast('No other cards are due.');
+  }
+
+  function mountRecite() {
+    var n = {};
+    n.stop = h('button', { class: 's-close', onclick: closeSession, 'aria-label': 'Stop session' }, 'Stop');
+    n.meta = h('span', { class: 'mast-meta' });
+    n.refWrap = h('div', { class: 's-ref' });
+    n.stage = h('p', { class: 's-stage' });
+    n.banner = h('div', { class: 'banner', role: 'status', hidden: true, onclick: function () { study.banner = ''; updateRecite(currentCard()); } });
+    n.pips = h('div', { class: 's-pips' });
+    n.count = h('p', { class: 's-count', 'aria-live': 'polite' });
+    n.marks = h('div', { class: 'tm-row', role: 'img' });
+    n.prompt = h('div', { class: 's-prompt' });
+    n.modelmsg = h('p', { id: 'modelmsg', class: 'modelmsg' });
+    n.status = h('p', { id: 'interim', class: 's-status', 'aria-live': 'polite' });
+    n.orbIco = h('span', { class: 'rorb-ico', 'aria-hidden': 'true' });
+    n.orbLabel = h('span', { class: 'orb-label' });
+    n.orb = h('button', { class: 'btn mic orb rorb is-idle', onclick: orbPressed }, n.orbIco, n.orbLabel);
+    n.hint = h('button', { class: 'btn', onclick: function () { pauseAuto(); study.hint = Math.min(2, study.hint + 1); renderStudy(); } });
+    n.type = h('button', { class: 'btn', onclick: function () {
+      study.typed = !study.typed;
+      if (study.typed) pauseAuto(); else { study.paused = false; study.idleRetries = 0; }
+      renderStudy();
+      if (!study.typed && study.mode === 'idle') listenSoon(LISTEN_GAP_MS);
+    } });
+    n.skip = h('button', { class: 'btn', onclick: skipCard });
+    n.pause = h('button', { class: 'btn', onclick: togglePause });
+    n.actions = h('div', { class: 'actions row quiet' }, n.hint, n.type, n.skip, n.pause);
+    n.typedHost = h('div', { class: 'typed-host' });
+    n.restartBtn = h('button', { class: 'link', onclick: function () { var c = currentCard(); if (c) restartSequence(c); } }, 'Really struggling? Restart the 5-day sequence');
+    n.restart = h('div', { class: 'actions row small s-restart' }, n.restartBtn);
+    n.foot = h('p', { class: 'foot' });
+    n.root = h('section', { class: 'session', id: 'recite' },
+      h('div', { class: 's-top' }, n.stop, n.meta),
+      n.refWrap, n.stage, n.banner, n.pips, n.count, n.marks, n.prompt, n.modelmsg, n.status,
+      h('div', { class: 'stage-orb' }, h('span', { class: 'halo', 'aria-hidden': 'true' }), n.orb),
+      n.actions, n.typedHost, n.restart, n.foot);
+    n.cardId = null; n.marksKey = ''; n.promptKey = ''; n.markCount = 0;
+    return n;
+  }
+
+  function setRefIn(host, ref) {
+    var m = /^(.*\S)\s+(\d+:\d+(?:[-–]\d+)?)$/.exec(ref || '');
+    var h2 = host.firstChild;
+    if (!h2) { h2 = document.createElement('h2'); host.appendChild(h2); }
+    clear(h2);
+    if (!m) { h2.className = 'ref'; h2.appendChild(document.createTextNode(ref || '')); return; }
+    h2.className = 'ref ref-split';
+    h2.appendChild(h('span', { class: 'book' }, m[1]));
+    h2.appendChild(document.createTextNode(' '));
+    h2.appendChild(h('span', { class: 'cite' }, m[2]));
+  }
+
+  function marksSummary() {
+    var c = { new: 0, review: 0, fail: 0 };
+    study.marks.forEach(function (m) { c[m.k]++; });
+    var parts = [];
+    if (c.new) parts.push(c.new + ' new verse' + (c.new === 1 ? '' : 's') + ' correct');
+    if (c.review) parts.push(c.review + ' review' + (c.review === 1 ? '' : 's') + ' correct');
+    if (c.fail) parts.push(c.fail + (c.fail === 1 ? ' miss' : ' misses'));
+    return parts.length ? 'This session: ' + parts.join(', ') : 'No attempts yet this session';
+  }
+
+  function updateMarks(n) {
+    var key = study.marks.map(function (m) { return m.k.charAt(0); }).join('');
+    if (key === n.marksKey) return;
+    var grew = study.marks.length > n.markCount;
+    n.marksKey = key; n.markCount = study.marks.length;
+    clear(n.marks);
+    var total = study.marks.length, shown = study.marks.slice(-MARK_CAP);
+    if (total > shown.length) n.marks.appendChild(h('span', { class: 'tm-more' }, '+' + (total - shown.length)));
+    shown.forEach(function (m, i) {
+      var label = m.k === 'new' ? 'New verse, correct' : m.k === 'review' ? 'Review, correct' : 'Missed';
+      var el = h('span', { class: 'tm tm-' + m.k, title: label });
+      if (grew && i === shown.length - 1) el.classList.add('tm-pop');
+      n.marks.appendChild(el);
+    });
+    n.marks.setAttribute('aria-label', marksSummary());
+  }
+
+  function promptFor(card, r, failing) {
+    if (failing) return { key: 'diff:' + r.stamp + ':' + r.overridden.join(','), build: function () { return renderDiff(r); } };
+    if (study.hint >= 2 && study.mode !== 'listening') return { key: 'text:' + card.id, build: function () { return h('p', { class: 'verse' }, card.text); } };
+    if (study.hint === 1 || study.correction) return { key: 'hint:' + card.id, build: function () { return h('p', { class: 'verse hint' }, G.firstLetterHint(card.text)); } };
+    return { key: 'prompt', build: function () { return h('p', { class: 'verse dim prompt' }, 'Recite from memory.'); } };
+  }
+
+  function updateRecite(card) {
+    var n = rv, t = today(), cfg = schedCfg();
+    var settling = study.mode === 'result' && !!study.result;
     var inBlock = card.phase === 'block' && !study.free;
-    var prevMode = study.shownMode; study.shownMode = study.mode;
-    // Never show the verse while the mic is listening. Otherwise: hint if requested; or the full text during
-    // failure-recovery repeats (so you can correct it). After a miss the diff below carries the full text.
-    var resting = study.mode !== 'listening' && study.mode !== 'result';
-    var showText = resting && (study.hint >= 2 || !!study.correction);
-    var showHint = resting && !showText && study.hint === 1;
-    var s = h('section', { class: 'session' });
-    s.appendChild(h('div', { class: 's-top' },
-      study.mode === 'result' ? h('span', { class: 's-sp' }) : h('button', { class: 's-close', onclick: closeSession, 'aria-label': study.endless ? 'Stop endless review' : 'Close session' }, study.endless ? 'Stop' : 'Close'),
-      isDemo() ? h('span', { class: 'demo-flag' }, 'Demo') : h('span', { class: 'mast-meta' }, study.endless ? 'Endless review' : study.free ? 'Free practice' : PATH_STAGES[pathRank(card, t, cfg)].label)));
-    s.appendChild(refHeading(card.ref, 'h2'));
-    s.appendChild(h('p', { class: 's-stage' }, study.endless ? 'Endless review. Due dates stay as they are.' : study.free ? 'Free practice, ' + d.label : d.label));
-    if (study.banner) s.appendChild(h('div', { class: 'banner', role: 'status', onclick: function () { study.banner = ''; renderStudy(); } }, study.banner));
-
-    if (inBlock) {
-      if (resting || study.mode === 'result') s.appendChild(h('div', { class: 'tally' }, dayPips(card, cfg), h('p', { class: 'tallytxt' }, tallyLine(card, cfg))));
-      s.appendChild(liveTally(card));
+    var r = study.result, sum = null, failing = false, blockFail = false;
+    if (settling) {
+      if (r.kind === 'block') { blockFail = !(r.loose && r.loose.pass); failing = blockFail; }
+      else { sum = currentSummary(); failing = !sum.pass; }
     }
 
-    if (resting) {
-      if (!inBlock && card.phase === 'review' && !study.free && !study.endless) s.appendChild(h('p', { class: 'tallytxt' }, 'Word for word. ' + d.detail.replace(' · ', ', ')));
-      if (study.endless) s.appendChild(h('p', { class: 'tallytxt' }, 'Word for word. This does not change the due date.'));
-      if (study.correction) s.appendChild(h('p', { class: 'corr' }, 'Say it correctly ' + study.correction.needed + (study.correction.needed === 1 ? ' time: ' : ' times: ') + study.correction.done + ' / ' + study.correction.needed));
-      if (showText) s.appendChild(h('p', { class: 'verse' }, card.text));
-      else if (showHint) s.appendChild(h('p', { class: 'verse hint' }, G.firstLetterHint(card.text)));
-      else s.appendChild(h('p', { class: 'verse dim prompt' }, 'Recite from memory.'));
+    // Card-level text changes only when the verse changes (and never while a result is settling).
+    if (!settling && (n.cardId !== card.id || n.inBlock !== inBlock)) {
+      var d0 = S.describe(card, t, cfg);
+      n.cardId = card.id; n.inBlock = inBlock;
+      setRefIn(n.refWrap, card.ref);
+      n.stage.textContent = study.endless ? 'Endless review. ' + d0.label : study.free ? 'Free practice, ' + d0.label : d0.label;
+      n.meta.textContent = isDemo() ? 'Demo' : study.endless ? 'Endless review' : study.free ? 'Free practice' : PATH_STAGES[pathRank(card, t, cfg)].label;
+      n.meta.className = isDemo() ? 'demo-flag' : 'mast-meta';
+      clear(n.pips);
+      if (inBlock) n.pips.appendChild(dayPips(card, cfg));
+      n.pips.classList.toggle('off', !inBlock);
+      n.foot.textContent = card.translation === 'ESV' ? 'ESV® Bible text © 2001 Crossway. Personal use only.' : card.translation === 'NIV' ? 'NIV® Bible text © Biblica. Personal use only.' : '';
+      n.restart.classList.toggle('off', !(card.phase === 'review' && !study.free && !study.endless));
+    }
+    if (!settling) {
+      // Count line: correction progress, today's reps, or the review rule. One line, fixed slot.
+      var d = S.describe(card, t, cfg), line, cls = 's-count';
+      if (study.correction) { line = 'Say it correctly ' + study.correction.needed + (study.correction.needed === 1 ? ' time: ' : ' times: ') + study.correction.done + ' / ' + study.correction.needed; cls += ' corr'; }
+      else if (inBlock) line = tallyLine(card, cfg);
+      else if (study.endless) line = 'Word for word. Due dates stay as they are.';
+      else if (study.free) line = 'Free practice. Word for word.';
+      else line = 'Word for word. ' + d.detail.replace(' · ', ', ');
+      n.count.className = cls; n.count.textContent = line;
     }
 
-    if (study.mode === 'listening') {
-      s.appendChild(h('div', { class: 'stage-orb live' }, h('span', { class: 'halo', 'aria-hidden': 'true' }), h('div', { class: 'orb live', 'aria-hidden': 'true' }, icon('mic'))));
-      s.appendChild(h('p', { class: 'listen-label' }, 'Listening'));
-      s.appendChild(h('p', { id: 'modelmsg', class: 'modelmsg' }, study.modelMsg));
-      s.appendChild(h('p', { id: 'interim', class: 'interim' }, study.interim || 'Recite aloud when you are ready.'));
-      s.appendChild(h('div', { class: 'actions' }, h('button', { class: 'btn primary big', onclick: stopListening }, 'Done')));
-    } else if (study.mode === 'result' && study.result) {
-      renderResult(card, s);
-    } else {
-      if (study.msg) s.appendChild(h('p', { class: 'msg', role: 'alert' }, study.msg));
-      s.appendChild(h('div', { class: 'stage-orb' }, h('span', { class: 'halo', 'aria-hidden': 'true' }),
-        h('button', { class: 'btn mic orb', onclick: startListening, disabled: !canListen() && !study.typed, 'aria-label': 'Tap to recite' },
-          icon('mic'), h('span', { class: 'orb-label' }, 'Tap to recite'))));
-      var row = h('div', { class: 'actions row quiet' },
-        h('button', { class: 'btn', onclick: function () { study.hint = Math.min(2, study.hint + 1); renderStudy(); } }, study.hint === 0 ? 'Hint' : study.hint === 1 ? 'Show verse' : 'Verse shown'),
-        h('button', { class: 'btn', onclick: function () { study.typed = !study.typed; renderStudy(); } }, study.typed ? 'Hide typing' : 'Type it'),
-        study.endless ? h('button', { class: 'btn', onclick: function () { advance({ noListen: true }); } }, 'Skip') :
-        study.free ? h('button', { class: 'btn', onclick: function () { study.free = false; advance({ noListen: true }); } }, 'End practice') :
-          h('button', { class: 'btn', onclick: function () { var n = dueCards().length; if (n > 1) { study.correction = null; advance({ noListen: true }); } else toast('No other cards are due.'); } }, 'Skip'));
-      s.appendChild(row);
-      if (study.typed || !canListen()) {
-        var ta = h('textarea', { id: 'typed', rows: 3, placeholder: 'Type the verse from memory…', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Type the verse from memory' });
-        s.appendChild(h('div', { class: 'typed' }, ta, h('button', { class: 'btn primary', onclick: function () { var v = ta.value.trim(); if (v) gradeAttempt(v, 'typed'); } }, 'Grade')));
-      }
-      if (card.phase === 'review' && !study.free && !study.endless) s.appendChild(h('div', { class: 'actions row small' },
-        h('button', { class: 'link', onclick: function () { restartSequence(card); } }, 'Really struggling? Restart the 5-day sequence')));
-    }
-    s.appendChild(h('p', { class: 'foot' }, card.translation === 'ESV' ? 'ESV® Bible text © 2001 Crossway. Personal use only.' : ''));
-    view.appendChild(s);
-    if (prevMode !== study.mode) window.scrollTo(0, 0);
+    if (study.banner) { n.banner.textContent = study.banner; n.banner.hidden = false; } else { n.banner.hidden = true; }
+
+    updateMarks(n);
+
+    // Prompt slot: hidden-verse prompt, hint, or (briefly, on a miss) the word-diff. Never the verse while listening.
+    var pr = promptFor(card, r, failing && !blockFail);
+    if (pr.key !== n.promptKey) { n.promptKey = pr.key; clear(n.prompt); n.prompt.appendChild(pr.build()); }
+
+    // Orb: one fixed-size control; only colour, icon and label change.
+    var flashing = study.flashUntil && Date.now() < study.flashUntil;
+    var st, label, icn;
+    if (flashing) { st = study.flashKind === 'bad' ? 'bad' : 'ok'; label = st === 'ok' ? 'Correct' : 'Not counted'; icn = st === 'ok' ? 'check' : 'cross'; }
+    else if (settling) {
+      if (blockFail) { st = 'bad'; label = 'Not counted'; icn = 'cross'; }
+      else if (failing) { st = 'bad'; label = 'Not verbatim'; icn = 'cross'; }
+      else { st = 'ok'; label = 'Correct'; icn = 'check'; }
+    } else if (study.mode === 'listening') { st = 'live'; label = 'Listening. Tap when done'; icn = 'mic'; }
+    else if (study.paused) { st = 'paused'; label = 'Paused. Tap to continue'; icn = 'mic'; }
+    else { st = 'idle'; label = 'Tap to recite'; icn = 'mic'; }
+    n.orb.className = 'btn mic orb rorb is-' + st;
+    n.orb.disabled = settling || (!canListen() && !study.typed);
+    n.orb.setAttribute('aria-label', label);
+    if (n.orbIcn !== icn) { n.orbIcn = icn; n.orbIco.innerHTML = ICONS[icn]; }
+    n.orbLabel.textContent = label;
+
+    // Status line (fixed slot): live words, miss detail, or a message.
+    var sc = 's-status', stext = '';
+    if (study.mode === 'listening') { stext = study.interim || study.note || ''; if (!study.interim && study.note) sc += ' note'; }
+    else if (blockFail) { stext = shortReason(r.loose && r.loose.reasons); sc += ' bad'; }
+    else if (failing) { stext = sum.errors + ' error' + (sum.errors > 1 ? 's' : '') + ': ' + sum.missed + ' missed, ' + sum.extra + ' extra, ' + sum.sub + ' swapped. Tap a flagged word if the mic misheard.'; sc += ' bad'; }
+    else if (study.note) { stext = study.note; sc += ' note'; }
+    else if (study.msg) { stext = study.msg; sc += ' msg'; }
+    n.status.className = sc; n.status.textContent = stext;
+    n.modelmsg.textContent = study.modelMsg || '';
+
+    // Quiet actions
+    n.hint.textContent = study.hint === 0 ? 'Hint' : study.hint === 1 ? 'Show verse' : 'Verse shown';
+    n.hint.disabled = settling;
+    n.type.textContent = study.typed ? 'Hide typing' : 'Type it';
+    n.type.disabled = settling;
+    n.skip.textContent = study.free && !study.endless ? 'End practice' : 'Skip';
+    n.skip.disabled = settling;
+    n.pause.textContent = study.paused ? 'Resume' : 'Pause';
+
+    var wantTyped = study.typed || !canListen();
+    if (wantTyped && !n.typedHost.firstChild) {
+      var ta = h('textarea', { id: 'typed', rows: 3, placeholder: 'Type the verse from memory…', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Type the verse from memory' });
+      n.typedHost.appendChild(h('div', { class: 'typed' }, ta, h('button', { class: 'btn primary', onclick: function () { var v = ta.value.trim(); if (v) { ta.value = ''; gradeAttempt(v, 'typed'); } } }, 'Grade')));
+    } else if (!wantTyped && n.typedHost.firstChild) clear(n.typedHost);
   }
 
   function renderDiff(r) {
@@ -4243,37 +4543,6 @@ window.LIBRARY_VERSES = [
       wrap.appendChild(span); wrap.appendChild(document.createTextNode(' '));
     });
     return wrap;
-  }
-
-  function verdictOrb(ok) { return h('div', { class: 'stage-orb small' }, h('span', { class: 'halo', 'aria-hidden': 'true' }), h('div', { class: 'orb verdict ' + (ok ? 'ok' : 'bad'), 'aria-hidden': 'true' }, icon(ok ? 'check' : 'cross'))); }
-
-  function renderResult(card, host) {
-    var r = study.result;
-    if (r.kind === 'block') {
-      if (r.loose && r.loose.pass) return;
-      host.appendChild(h('div', { class: 'result fail compact' },
-        h('p', { class: 'fail-reason' }, shortReason(r.loose && r.loose.reasons))));
-      host.appendChild(h('div', { class: 'actions row' },
-        h('button', { class: 'btn primary big', onclick: function () { retryNoCount(); listenSoon(LISTEN_GAP_MS); } }, 'Try again')));
-      return;
-    }
-    var sum = currentSummary();
-    if (sum.pass) {
-      host.appendChild(verdictOrb(true));
-      return;
-    }
-    var title = r.kind === 'correction' ? 'Not yet' : (r.kind === 'practice' || r.kind === 'endless') ? 'Not perfect' : 'Not verbatim';
-    host.appendChild(verdictOrb(false));
-    host.appendChild(h('div', { class: 'result fail' },
-      h('h3', { class: 'verdict' }, title),
-      h('p', { class: 'metrics' }, sum.errors + ' error' + (sum.errors > 1 ? 's' : '') + ': ' + sum.missed + ' missed, ' + sum.extra + ' extra, ' + sum.sub + ' swapped'),
-      renderDiff(r)));
-    if (!r.committed && r.kind === 'review') host.appendChild(h('p', { class: 'note' }, 'You’ll then repeat it correctly ' + schedCfg().correctRepeats + (schedCfg().correctRepeats === 1 ? ' time' : ' times') + ' before moving on.'));
-    host.appendChild(h('div', { class: 'actions row' },
-      h('button', { class: 'btn', onclick: retryNoCount }, 'Retry (don’t count)'),
-      h('button', { class: 'btn primary big', onclick: nextPressed }, r.kind === 'review' ? 'Continue: correct it' : r.kind === 'endless' ? 'Next verse' : 'Try again')));
-    if (r.kind === 'review' && !r.committed) host.appendChild(h('div', { class: 'actions row small' },
-      h('button', { class: 'link', onclick: function () { restartSequence(card); } }, 'Really struggling? Restart the 5-day sequence')));
   }
 
   // ---------- Verses view ----------
@@ -4491,7 +4760,8 @@ window.LIBRARY_VERSES = [
         h('li', null, 'A day of block reps is never skipped: an unfinished day continues next time; the next day opens only on a new calendar day. Finishing day 5 moves the card to review immediately (first review the next day).'),
         h('li', null, 'Failed block attempts (wrong verse/length) don’t count toward the tally.'),
         h('li', null, 'Review miss: due again tomorrow; if the verse was past the daily stage it drops back to the daily stage; the correct repeats are graded strictly but never change the schedule.'),
-        h('li', null, 'The verse text is hidden while you recite (including day 1). Use Hint for first letters or the full verse. After a miss, and during failure-recovery repeats, the correct text is shown so you can fix it.'),
+        h('li', null, 'The verse text is hidden while you recite (including day 1). Use Hint for first letters or the full verse. After a review miss the word-diff shows inline for a few seconds; the correct repeats that follow show first letters as a cue.'),
+        h('li', null, 'A session runs itself: Begin starts the mic, every result is a tone plus a mark in the tally row (green new verse, ochre review, outlined miss), and the next verse follows with no taps. Pause holds the mic; Stop ends the session. A miss keeps the usual rule: due tomorrow, then the correct repeats come straight back, hands-free.'),
         h('li', null, 'When the day’s queue is done, Endless review keeps serving long-term verses with no cap. Attempts are logged and may count toward a streak day, but they never change due dates, review counts, or day-complete logic. Stop returns you to Today.'),
 
         h('li', null, 'Demo mode keeps a separate card deck and log. Turning it on (or Reset, or a demo-version change) reseeds Philippians 2:3–10 into hardcoded stages. Every required count is 1, and finishing a card jumps to the next due card. Audio plays a short chime on pass and a lower tone on fail.'))),
@@ -4503,7 +4773,8 @@ window.LIBRARY_VERSES = [
     Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) { var on = b.getAttribute('data-tab') === tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     if (tab !== 'study') {
       if (study.sess) { study.sess.cancel(); study.sess = null; if (study.mode === 'listening') study.mode = 'idle'; }
-      Speech.releaseStream(); clearTimeout(study.timer); study.inSession = false;
+      if (study.result && !study.result.committed) { settlePending(); study.mode = 'idle'; }
+      Speech.releaseStream(); clearTimeout(study.timer); study.inSession = false; study.marks = []; study.paused = false;
       if (study.endless) { study.endless = false; study.endlessSeen = []; study.cardId = null; study.correction = null; study.result = null; study.mode = 'idle'; }
     }
     window.scrollTo(0, 0);
@@ -4521,7 +4792,7 @@ window.LIBRARY_VERSES = [
   Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) {
     b.addEventListener('click', function () { tab = b.getAttribute('data-tab'); setTab(); });
   });
-  document.addEventListener('visibilitychange', function () { if (!document.hidden && tab === 'study' && study.mode === 'idle') { syncAll(); setTab(); } });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && tab === 'study' && study.mode === 'idle') { syncAll(); setTab(); if (isSession() && currentCard()) listenSoon(400); } });
 
   // ---------- boot ----------
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {

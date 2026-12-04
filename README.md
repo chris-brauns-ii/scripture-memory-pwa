@@ -90,9 +90,9 @@ Any static host works — upload the folder contents (`index.html`, `*.js`, `sw.
 Then on the phone: open the URL in Safari (iOS) or Chrome (Android) → Share / ⋮ → **Add to Home Screen**.
 (Everything uses relative paths, so it also works under a sub-path like `/<repo>/`.)
 
-## Look and feel ("Vespers", v6)
-A calm, dark, devotional redesign inspired by prayer-app sessions (not copying any brand). Design plan and the review
-of it are in `DESIGN.md`. Fonts are self-hosted under `fonts/` (Newsreader and Figtree, SIL Open Font License, with
-license texts) and cached by the service worker, so the app looks the same offline. The page background is a CSS-only
-sky that follows the clock (dawn, day, dusk, night). Structure: Today (greeting, next verse, up next, this week),
-a full-screen recite session with a breathing orb, Verses, Progress, Settings. Behavior is unchanged.
+## Look and feel (Garden, sm-v9)
+A typographic, light restyle using the Hallmark Garden theme: oat paper, deep green ink, and a single leaf-green
+accent. Design tokens and layout notes are in `DESIGN.md`. Fonts are self-hosted under `fonts/` (Vollkorn, Hanken
+Grotesk, and Newsreader, SIL Open Font License, with license texts) and cached by the service worker, so the app
+looks the same offline. Structure: Today (verse cite, day pips, three-stage path), a full-screen recite session,
+Verses, Progress (tally-mark history), Settings. Recitation behavior is unchanged from sm-v8.

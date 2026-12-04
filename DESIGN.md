@@ -1,64 +1,49 @@
-# Design direction: "Vespers"
+# Design direction: Garden (sm-v9)
 
-Process: Anthropic `frontend-design` skill (anthropics/skills @ 6e83444) – plan, review the plan against the brief
-and against generic defaults, then build; then Impeccable audit/critique/polish + `impeccable detect`.
+Process: Hallmark skill (Nutlope/hallmark v2.0.0). Theme dealt from Garden / Manifesto / Formwork; Garden was
+approved as a mockup, then shipped. Manifesto (dark protest poster) was too close to the previous Vespers look;
+Formwork (industrial concrete) didn't fit a quiet recitation tool.
 
 ## Subject / audience / job
 A Christian memorizing Scripture aloud with a spaced schedule (Chris Brauns's system). Used in short, quiet
-moments, often at night or first thing in the morning, mostly on a phone. Primary job: get into a calm, focused
-recitation with the verse hidden, get honest feedback, leave. Mood reference: Hallow-style devotional apps
-(dark, calm, premium, session-like). Not copying: no name, logo, palette or art.
+moments, mostly on a phone. Primary job: get into a focused recitation with the verse hidden, get honest
+feedback, leave.
 
-What public sources say about that genre (researched; I could only read text descriptions, not view the screenshots):
-dark mode; deep navy / purple night backdrops; clean modern type, a premium "wellness app" feel; full-screen focused
-"player" sessions with a personal intention overlaid; four-icon bottom tab bar; faceless illustrated figures; tactile feedback
-and smooth transitions. Critics note it can feel sterile and pressures with streaks, so ours stays human and quiet.
+## Tokens (Garden)
+- Paper        oklch(95.8% 0.024 90)  oat page
+- Paper 2      oklch(93.2% 0.028 90)  wells
+- Ink          oklch(23% 0.050 152)   deep green
+- Ink 2        oklch(38% 0.040 152)   secondary text
+- Rule / Rule 2  hairlines
+- Accent       oklch(46% 0.135 142)   leaf green, on the primary action, the current stage, and the current tab only
+- Accent ink   oklch(97% 0.012 95)    text on the accent
+- Error        oklch(52% 0.19 27)     miss marks and fail copy
 
-## Tokens
-Color (our own):
-- Night ink   #0E0F2E  base sky, top
-- Compline    #1B1A4A  mid sky
-- Dusk plum   #3C2358  low sky
-- Moonlight   #F2EDF8  text
-- Mist        #B9B4D6  secondary text
-- Lamp        #F4B98C  the one warm light: orb, primary button, current things (dark text #1A1030 on it)
-- Lilac       #CFCBFF  focus ring and links
-- Sage #9ADBB0 = right, Rose #F4A3A8 = wrong (always paired with a shape or word, never color alone)
-The sky shifts with the clock (dawn / day / dusk / night), all four stay dark so contrast never changes.
+Type: Vollkorn 600 (OFL, self-hosted) for the wordmark, book, and verse cite (old-style figures on the big cite;
+lining/tabular on path counts and day pips). Hanken Grotesk 400/500 (OFL) for UI, sentence case, untracked.
+Newsreader 400 (OFL) for verse text. No paper grain. No italic or faux-bold Vollkorn.
 
-Type: Newsreader (SIL OFL, self-hosted, optical-size axis kept) for scripture, references and headings;
-Figtree (OFL, self-hosted) for UI. Scale 13 / 15 / 16 / 20 / 24 / 36 / 40 px, serif body gets 1.55 leading.
-Radius is by role: hero 28, groups 20, rows 0 with hairlines, controls pill. Shadows are glows, not grey drops.
+Radius: pills on controls, 4px on wells. Surfaces are paper or a tint, never bordered glass cards. The tab bar
+is a full-width hairline bar, not a floating pill.
 
-Layout: left-aligned Today and lists; the recite session is centered and full screen, bottom tab bar hidden.
-
+## Layout
 ```
 Today                         Session (full screen)
 ┌─────────────────────┐       ┌─────────────────────┐
-│ Scripture Memory  Thu│       │ ×     Philippians 2:3│
-│ Good evening         │       │       Learning day 1 │
-│ 3 verses ready       │       │        ○ ○ ○ ○ ○     │
-│ ╭─────────────────╮  │       │   Recite from memory │
-│ │ Philippians 2:3 │  │       │      ◉  (orb)        │
-│ │ Learning day 1  │  │       │    Hint  Type  Skip  │
-│ │ [ Begin ]       │  │       └─────────────────────┘
-│ ╰─────────────────╯  │
-│ Up next (hairline rows)│
-│ This week ● ● ○ ● ...  │
-│ [Today Verses Progress Settings] floating pill
+│ Scripture    4 Dec  │       │ Close     New Verses│
+│ Philippians         │       │ Philippians         │
+│ 2:3                 │       │ 2:3                 │
+│ Block day 5 of 5    │       │ Block day 5 of 5    │
+│ 1 2 3 4 5           │       │ 1 2 3 4 5   ////    │
+│ New Verses        1 │       │ Recite from memory  │
+│ Daily             0 │       │ [ Tap to recite ]   │
+│ Long Term         0 │       │ Hint  Type  Skip    │
+│ [ Begin ]           │       └─────────────────────┘
+│ Today Verses Progress Settings  (hairline bar)
 ```
 
-## Plan review (against the brief and the generic AI defaults)
-Defaults I caught in my first plan, and what I changed:
-1. Hero = big streak number + small label + gradient: replaced with the verse reference set large in serif and a
-   plain-language stage; streak is a quiet seven-day row, not a hero stat.
-2. "Dark with one bright accent" (listed tell): the accent is not a neon. It is a single warm lamp light that also
-   is the orb, so the colour has a job (it marks "where you act"). Sky variants keep it from being one flat navy.
-3. Identical rounded cards everywhere: only the hero and settings groups are surfaces; lists are hairline rows;
-   different radii by role; glow instead of the same grey shadow.
-4. Tracked all-caps eyebrows, mono data labels, middle-dot meta strings, arrows: none used. Stages are sentence case.
-5. Fade-and-slide entrances: none. Motion is limited to the orb breathing (the one memorable thing), the diff reveal
-   after you recite, and press feedback. All stop under reduced motion.
-6. Numbered markers: used only for the five-day sequence and the stage ladder, which really are sequences.
+Progress keeps the live tally-mark history: dated rows, ink strokes in groups of five, a circled X in the error
+token for misses.
 
-Spend boldness in one place: the orb. Everything else is quiet.
+Behavior is unchanged from sm-v8: live New Verses tallies, no result panel on a block pass, compact block fail,
+no percent lines, review pass check then auto-advance, review miss word-diff with tap-to-override.

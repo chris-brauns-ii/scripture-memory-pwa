@@ -6,7 +6,10 @@ const d = __dirname, rd = f => fs.readFileSync(path.join(d, f), 'utf8');
 let html = rd('index.html');
 // fonts are self-hosted woff2 files; inline them as data URIs so the single file works offline on its own
 function inlineFonts(css) {
-  return css.replace(/url\('(fonts\/[^']+\.woff2)'\)/g, (m, f) => `url('data:font/woff2;base64,${fs.readFileSync(path.join(d, f)).toString('base64')}')`);
+  return css.replace(/url\('(fonts\/[^']+\.(?:woff2|ttf))'\)/g, (m, f) => {
+    const mime = f.endsWith('.ttf') ? 'font/ttf' : 'font/woff2';
+    return `url('data:${mime};base64,${fs.readFileSync(path.join(d, f)).toString('base64')}')`;
+  });
 }
 const icon = 'data:image/png;base64,' + fs.readFileSync(path.join(d, 'icons/icon-192.png')).toString('base64');
 const apple = 'data:image/png;base64,' + fs.readFileSync(path.join(d, 'icons/apple-touch-icon.png')).toString('base64');

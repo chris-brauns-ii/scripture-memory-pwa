@@ -116,6 +116,25 @@
   function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
   function pct(x) { return Math.round(x * 100) + '%'; }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
+
+  function prettyDate(d) {
+    var months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    return d.getDate() + ' ' + months[d.getMonth()] + ' ' + d.getFullYear();
+  }
+  function mast(title, meta) {
+    return h('header', { class: 'mast' },
+      h('span', { class: 'wordmark' }, title),
+      meta ? h('span', { class: 'mast-meta' }, meta) : null);
+  }
+  function refHeading(ref, tag) {
+    var m = /^(.*\S)\s+(\d+:\d+(?:[-–]\d+)?)$/.exec(ref || '');
+    if (!m) return h(tag || 'h3', { class: 'ref' }, ref);
+    return h(tag || 'h3', { class: 'ref ref-split' },
+      h('span', { class: 'book' }, m[1]),
+      ' ',
+      h('span', { class: 'cite' }, m[2]));
+  }
+
   function nowIso() { return new Date().toISOString(); }
   function toast(msg, ms) {
     var t = h('div', { class: 'toast', role: 'status' }, msg); document.body.appendChild(t);
@@ -558,6 +577,7 @@
   function renderToday(card) {
     var t = today(), cfg = schedCfg();
     if (study.banner) view.appendChild(h('div', { class: 'banner', role: 'status', onclick: function () { study.banner = ''; renderStudy(); } }, study.banner));
+    view.appendChild(mast('Scripture', prettyDate(new Date())));
 
     if (!card) {
       var upcoming = cards.filter(function (c) { return c.phase === 'review'; }).map(function (c) { return c.due; })
@@ -570,7 +590,7 @@
       var d = S.describe(card, t, cfg), inBlock = card.phase === 'block' && !study.free;
       view.appendChild(h('article', { class: 'hero ' + (d.stage === 'recovery' ? 'rec' : card.phase) },
         h('p', { class: 'stage' }, study.free ? 'Free practice, ' + d.label : d.label),
-        h('h3', { class: 'ref' }, card.ref),
+        refHeading(card.ref, 'h3'),
         inBlock ? dayPips(card, cfg) : null,
         h('button', { class: 'btn primary big begin', onclick: beginSession, 'aria-label': 'Begin ' + card.ref }, 'Begin')));
     }
@@ -591,11 +611,10 @@
     var showHint = resting && !showText && study.hint === 1;
     var s = h('section', { class: 'session' });
     s.appendChild(h('div', { class: 's-top' },
-      study.mode === 'result' ? h('span', { class: 's-sp' }) : h('button', { class: 's-close', onclick: closeSession, 'aria-label': 'Close session' }, icon('close')),
-      h('div', { class: 's-id' },
-        h('h2', { class: 'ref' }, card.ref),
-        h('p', { class: 's-stage' }, study.free ? 'Free practice, ' + d.label : d.label)),
-      isDemo() ? h('span', { class: 'demo-flag' }, 'Demo') : h('span', { class: 's-sp' })));
+      study.mode === 'result' ? h('span', { class: 's-sp' }) : h('button', { class: 's-close', onclick: closeSession, 'aria-label': 'Close session' }, 'Close'),
+      isDemo() ? h('span', { class: 'demo-flag' }, 'Demo') : h('span', { class: 'mast-meta' }, study.free ? 'Free practice' : PATH_STAGES[pathRank(card, t, cfg)].label)));
+    s.appendChild(refHeading(card.ref, 'h2'));
+    s.appendChild(h('p', { class: 's-stage' }, study.free ? 'Free practice, ' + d.label : d.label));
     if (study.banner) s.appendChild(h('div', { class: 'banner', role: 'status', onclick: function () { study.banner = ''; renderStudy(); } }, study.banner));
 
     if (inBlock) {
@@ -776,9 +795,9 @@
     clear(view);
     var t = today(), cfg = schedCfg();
     var n = log.length, passes = log.filter(function (e) { return e.grade === 'pass'; }).length, info = streakInfo();
-    view.appendChild(h('h2', { class: 'page-title' }, 'Progress'));
+    view.appendChild(mast('Progress', streakText(info.run)));
     view.appendChild(h('section', { class: 'panel rhythm' },
-      h('h3', null, streakText(info.run)), weekRow(info),
+      weekRow(info),
       h('dl', { class: 'figures' },
         h('div', null, h('dt', null, 'Attempts'), h('dd', null, String(n))),
         h('div', null, h('dt', null, 'Passed'), h('dd', null, n ? pct(passes / n) : '—')))));
@@ -809,7 +828,7 @@
       var days = h('div', { class: 'tally-days' });
       v.days.forEach(function (day) { days.appendChild(tallyDayRow(day.date, day.pass, day.fail, false)); });
       hist.appendChild(h('article', { class: 'tally-entry' },
-        h('h3', { class: 'tally-ref' }, v.ref),
+        h('h2', { class: 'tally-ref' }, v.ref),
         v.text ? h('p', { class: 'tally-text' }, v.text) : null,
         days));
     });

@@ -213,8 +213,72 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   await ev('document.querySelector(".s-close").click()'); await sleep(100);
   ok(!(await ev('document.body.classList.contains("in-session")')) && await ev('!!document.querySelector(".hero .begin")'), 'closing the session returns to Today');
   await ev('window.__sm.setDemoMode(false)');
+
+  // ---- endless mode: entry after the day's queue is done; dues never move; stop; no repeats
+  await ev(`(()=>{
+    const sm=window.__sm, t=sm.state();
+    t.settings.autoListen=false;
+    t.cards.forEach(c=>{ if(c.phase==='review') c.due='2099-12-01'; });
+    t.study.cardId=null; t.study.lastCardId=null; t.study.endless=false; t.study.endlessSeen=[];
+    t.study.inSession=false; t.study.correction=null; t.study.result=null; t.study.mode='idle';
+    sm.goToday();
+  })()`);
+  await sleep(150);
+  ok(await ev('!!document.querySelector(".hero.done")') && /All done for today/.test(await ev('document.querySelector(".hero.done h3").textContent')), 'endless: Today shows all done once the queue is empty');
+  ok(await ev('[...document.querySelectorAll(".hero.done button")].some(b=>b.textContent==="Endless review")'), 'endless: a single Endless review control is on Today');
+  const dueSnap = await ev('JSON.stringify(window.__sm.state().cards.map(c=>({id:c.id,due:c.due,lastAttempt:c.lastAttempt||null,reviewCount:c.reviewCount||0,consecutiveFails:c.consecutiveFails||0,phase:c.phase,pending:c.pendingCorrection||null})))');
+  await ev('document.querySelector(".hero.done .begin").click()');
+  await sleep(200);
+  ok(await ev('!!document.querySelector(".session")') && await ev('document.querySelector(".s-close").textContent') === 'Stop', 'endless: session shows a Stop control');
+  ok(await ev('document.querySelector(".s-close").getAttribute("aria-label")') === 'Stop endless review', 'endless: Stop is labeled as leaving endless review');
+  ok(await ev('/Endless review/.test((document.querySelector(".mast-meta")||{}).textContent||"")'), 'endless: session is labeled Endless review');
+  ok(await ev('!!document.querySelector(".verse.prompt")') && !(await ev('!!document.querySelector(".session .verse:not(.dim):not(.hint)")')), 'endless: verse text stays hidden while reciting');
+
+  const firstText = await ev('window.__sm.state().cards.find(c=>c.id===window.__sm.state().study.cardId).text');
+  await ev('window.__sm.gradeAttempt(' + JSON.stringify(firstText) + ')');
+  await sleep(1100);
+  ok(await ev('window.__sm.state().study.mode') !== 'result', 'endless: a pass auto-advances to the next verse');
+  ok(await ev('window.__sm.state().study.endless') === true, 'endless: still in endless mode after a pass');
+  ok(await ev('window.__sm.state().log.slice(-1)[0].phase') === 'endless', 'endless: the attempt is logged as phase endless');
+  ok(await ev('JSON.stringify(window.__sm.state().cards.map(c=>({id:c.id,due:c.due,lastAttempt:c.lastAttempt||null,reviewCount:c.reviewCount||0,consecutiveFails:c.consecutiveFails||0,phase:c.phase,pending:c.pendingCorrection||null})))') === dueSnap, 'endless: a pass does not change due dates or review fields');
+
+  await ev('window.__sm.gradeAttempt("totally wrong words here")');
+  await sleep(200);
+  ok(await ev('window.__sm.state().study.mode') === 'result', 'endless: a miss shows the word-diff result');
+  ok(await ev('!window.__sm.state().study.correction'), 'endless: a miss does not start a correction loop');
+  ok(await ev('[...document.querySelectorAll(".session button")].some(b=>b.textContent==="Next verse")'), 'endless: miss offers Next verse, not a schedule-changing continue');
+  await ev('window.__sm.nextPressed()');
+  await sleep(200);
+  ok(await ev('JSON.stringify(window.__sm.state().cards.map(c=>({id:c.id,due:c.due,lastAttempt:c.lastAttempt||null,reviewCount:c.reviewCount||0,consecutiveFails:c.consecutiveFails||0,phase:c.phase,pending:c.pendingCorrection||null})))') === dueSnap, 'endless: a miss does not change due dates or review fields');
+  ok(await ev('window.__sm.state().log.slice(-1)[0].phase') === 'endless' && await ev('window.__sm.state().log.slice(-1)[0].grade') === 'fail', 'endless: a miss is logged without rescheduling');
+
+  const ids = await ev(`(()=>{
+    const sm=window.__sm, seen=[];
+    // include the two already served this session
+    (sm.state().study.endlessSeen||[]).forEach(id=>{ if(seen.indexOf(id)<0) seen.push(id); });
+    if(sm.state().study.cardId && seen.indexOf(sm.state().study.cardId)<0) seen.push(sm.state().study.cardId);
+    for(let i=0;i<12;i++){
+      const c=sm.state().cards.find(x=>x.id===sm.state().study.cardId);
+      if(!c) break;
+      sm.gradeAttempt(c.text);
+      sm.nextPressed();
+    }
+    (sm.state().study.endlessSeen||[]).forEach(id=>{ if(seen.indexOf(id)<0) seen.push(id); });
+    if(sm.state().study.cardId && seen.indexOf(sm.state().study.cardId)<0) seen.push(sm.state().study.cardId);
+    return seen;
+  })()`);
+  await sleep(200);
+  ok(Array.isArray(ids) && ids.length >= 10 && new Set(ids).size === ids.length, 'endless: no repeats until the long-term pool has been cycled (got ' + (Array.isArray(ids)?ids.length:ids) + ')');
+  ok(await ev('JSON.stringify(window.__sm.state().cards.map(c=>({id:c.id,due:c.due,lastAttempt:c.lastAttempt||null,reviewCount:c.reviewCount||0,consecutiveFails:c.consecutiveFails||0,phase:c.phase,pending:c.pendingCorrection||null})))') === dueSnap, 'endless: a run of reviews still leaves every due date untouched');
+
+  await ev('document.querySelector(".s-close").click()');
+  await sleep(200);
+  ok(await ev('!document.body.classList.contains("in-session")') && await ev('!!document.querySelector(".hero.done .begin")') && await ev('document.querySelector(".hero.done .begin").textContent') === 'Endless review', 'endless: Stop returns to the all-done Today screen');
+  ok(await ev('window.__sm.state().study.endless') === false, 'endless: Stop clears endless state');
+  ok(await ev('JSON.stringify(window.__sm.state().cards.map(c=>({id:c.id,due:c.due,lastAttempt:c.lastAttempt||null,reviewCount:c.reviewCount||0,consecutiveFails:c.consecutiveFails||0,phase:c.phase,pending:c.pendingCorrection||null})))') === dueSnap, 'endless: Stop does not touch due dates');
+
   ok(await ev('document.fonts.ready.then(()=>document.fonts.check("16px Newsreader") && document.fonts.check("16px Vollkorn") && document.fonts.check("16px Hanken Grotesk"))'), 'self-hosted Newsreader, Vollkorn and Hanken Grotesk are loaded');
-  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v10.1"))'), 'service worker cache is sm-v10.1 (includes fonts)');
+  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v11"))'), 'service worker cache is sm-v11 (includes fonts)');
   ok(errors.length === 0, 'no JS errors/console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(fails ? `\n${fails} FAILED` : '\nAll e2e checks passed');
   ws.close(); ch.kill(); await sleep(300); try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}

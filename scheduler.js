@@ -337,6 +337,41 @@
     return { cards: next, changed: changed, added: added, removed: removed };
   }
 
+
+  function isLongTermReview(card, todayStr, cfg) {
+    cfg = cfg || CFG;
+    if (!card) return false;
+    var c = syncBlock(card, todayStr, cfg);
+    if (c.phase !== 'review' || inRecovery(c) || !c.reviewStart) return false;
+    var st = stageFor(daysBetween(c.reviewStart, todayStr), cfg);
+    return st === 'weekly' || st === 'monthly' || st === 'lifetime';
+  }
+  /**
+   * Next long-term review card for endless mode. Prefers the least-recently-reviewed
+   * card that has not been seen this cycle. When every eligible card has been seen,
+   * starts a new cycle, skipping the card just finished so it is not repeated immediately.
+   * Does not mutate cards or due dates.
+   */
+  function pickEndless(cards, seenIds, lastId, todayStr, cfg) {
+    seenIds = seenIds || [];
+    var pool = (cards || []).filter(function (c) { return isLongTermReview(c, todayStr, cfg); });
+    var cycled = false;
+    if (!pool.length) return { card: null, cycled: false, resetSeen: false };
+    var unseen = pool.filter(function (c) { return seenIds.indexOf(c.id) < 0 && c.id !== lastId; });
+    if (!unseen.length) {
+      cycled = seenIds.length > 0;
+      unseen = pool.filter(function (c) { return c.id !== lastId; });
+      if (!unseen.length) unseen = pool.slice();
+    }
+    unseen.sort(function (a, b) {
+      var la = a.lastAttempt || a.memorized || '';
+      var lb = b.lastAttempt || b.memorized || '';
+      if (la !== lb) return la < lb ? -1 : 1;
+      return (a.ref || '').localeCompare(b.ref || '');
+    });
+    return { card: unseen[0], cycled: cycled, resetSeen: cycled };
+  }
+
   return {
     BLOCK_TARGETS: BLOCK_TARGETS, DEMO_BLOCK_TARGETS: DEMO_BLOCK_TARGETS,
     DEMO_CORRECT_REPEATS: DEMO_CORRECT_REPEATS, DEMO_SEED_VERSION: DEMO_SEED_VERSION,
@@ -348,6 +383,7 @@
     recordCorrection: recordCorrection, toBlock: toBlock, inRecovery: inRecovery,
     describe: describe, demoSpread: demoSpread, verseNum: verseNum,
     normRef: normRef, libraryId: libraryId, parseMemorized: parseMemorized, staggerDue: staggerDue,
-    isPlaceholderSeed: isPlaceholderSeed, makeLibraryCard: makeLibraryCard, migrateLibrary: migrateLibrary
+    isPlaceholderSeed: isPlaceholderSeed, makeLibraryCard: makeLibraryCard, migrateLibrary: migrateLibrary,
+    isLongTermReview: isLongTermReview, pickEndless: pickEndless
   };
 });

@@ -69,7 +69,7 @@
       log = Store.loadLog(false);
     }
     saveSettings();
-    study.cardId = null; study.lastCardId = null; study.correction = null; study.free = false; study.result = null; study.mode = 'idle'; study.inSession = false;
+    study.cardId = null; study.lastCardId = null; study.correction = null; study.free = false; study.result = null; study.mode = 'idle'; study.inSession = false; study.endless = false; study.endlessSeen = [];
     study.banner = on ? 'Demo mode is on. Every count is 1 (one recitation per block day, one correct repeat after a miss) so you can walk through all 8 cards. Your real progress is saved separately.' : 'Back to your real progress.';
     if (tab !== 'study') tab = 'study';
     setTab();
@@ -252,11 +252,22 @@
 
   // ---------- study session ----------
   var study = { cardId: null, lastCardId: null, mode: 'idle', result: null, correction: null, hint: 0, sess: null,
-    interim: '', msg: '', typed: false, timer: null, free: false, banner: '', modelMsg: '', inSession: false };
+    interim: '', msg: '', typed: false, timer: null, free: false, banner: '', modelMsg: '', inSession: false,
+    endless: false, endlessSeen: [] };
 
   function dueCards() { var t = today(), cfg = schedCfg(); return cards.filter(function (c) { return S.isDue(c, t, cfg); }); }
+  function longTermCards() {
+    var t = today(), cfg = schedCfg();
+    return cards.filter(function (c) { return S.isLongTermReview(c, t, cfg); });
+  }
+  function pickEndlessNext() {
+    var r = S.pickEndless(cards, study.endlessSeen || [], study.lastCardId, today(), schedCfg());
+    if (r.resetSeen) study.endlessSeen = [];
+    return r.card;
+  }
 
   function pickNext() {
+    if (study.endless) return pickEndlessNext();
     var due = dueCards();
     if (study.correction) { var cc = cardById(study.cardId); if (cc) return cc; study.correction = null; }
     if (study.free) { var f = cardById(study.cardId); if (f) return f; study.free = false; }
@@ -287,6 +298,10 @@
     opts = opts || {};
     if (study.sess) { study.sess.cancel(); study.sess = null; }
     clearTimeout(study.timer);
+    if (study.endless && study.cardId) {
+      if (!study.endlessSeen) study.endlessSeen = [];
+      if (study.endlessSeen.indexOf(study.cardId) < 0) study.endlessSeen.push(study.cardId);
+    }
     study.lastCardId = study.cardId;
     syncAll();
     var next = pickNext();
@@ -342,7 +357,7 @@
     var card = currentCard(); if (!card) return;
     var t = today();
     study.inSession = true;
-    var kind = study.free ? 'practice' : study.correction ? 'correction' : card.phase === 'block' ? 'block' : 'review';
+    var kind = study.endless ? 'endless' : study.free ? 'practice' : study.correction ? 'correction' : card.phase === 'block' ? 'block' : 'review';
     study.mode = 'result';
     if (kind === 'block') {
       var g = G.gradeLoose(text, card.text, settings);
@@ -420,6 +435,7 @@
       if (cout.finished) { study.correction = null; r.corrDone = true; }
       else if (cout.card.pendingCorrection) study.correction = { needed: cout.card.pendingCorrection.needed, done: cout.card.pendingCorrection.done };
     }
+    if (r.kind === 'endless') detail += '; endless (schedule unchanged)';
     logAttempt({ ts: nowIso(), cardId: card.id, ref: card.ref, phase: r.kind, transcript: r.text, grade: pass ? 'pass' : 'fail',
       errors: sum.errors, overridden: ovWords, detail: detail, via: r.via });
   }
@@ -520,7 +536,42 @@
     if (tab !== 'study') { tab = 'study'; setTab(); } else renderStudy();
   }
   function beginSession() { study.inSession = true; study.msg = ''; renderStudy(); window.scrollTo(0, 0); }
+  function startEndless() {
+    if (!longTermCards().length) { toast('No long-term verses to review.'); return; }
+    study.endless = true;
+    study.endlessSeen = [];
+    study.free = false;
+    study.correction = null;
+    study.cardId = null;
+    study.lastCardId = null;
+    study.msg = '';
+    var next = pickEndlessNext();
+    if (!next) { study.endless = false; toast('No long-term verses to review.'); return; }
+    study.cardId = next.id;
+    resetCardUi();
+    study.inSession = true;
+    tab = 'study';
+    setTab();
+    window.scrollTo(0, 0);
+  }
+  function stopEndless() {
+    if (study.sess) { study.sess.cancel(); study.sess = null; }
+    clearTimeout(study.timer); Speech.releaseStream();
+    study.endless = false;
+    study.endlessSeen = [];
+    study.free = false;
+    study.correction = null;
+    study.inSession = false;
+    study.mode = 'idle';
+    study.result = null;
+    study.cardId = null;
+    study.lastCardId = null;
+    study.msg = '';
+    study.hint = 0;
+    if (tab === 'study') setTab();
+  }
   function closeSession() {
+    if (study.endless) { stopEndless(); return; }
     if (study.sess) { study.sess.cancel(); study.sess = null; }
     clearTimeout(study.timer); Speech.releaseStream();
     if (study.mode === 'listening') study.mode = 'idle';
@@ -596,10 +647,11 @@
     if (!card) {
       var upcoming = cards.filter(function (c) { return c.phase === 'review'; }).map(function (c) { return c.due; })
         .concat(cards.filter(function (c) { return c.phase === 'block'; }).map(function (c) { return S.addDays(c.blockDate, 1); })).sort();
+      var canEndless = longTermCards().length > 0;
       view.appendChild(h('article', { class: 'hero done' },
         h('h3', { class: 'ref' }, cards.length ? 'All done for today' : 'No verses yet'),
-        cards.length ? h('p', { class: 'detail' }, 'Next verses are due ' + (upcoming[0] ? (upcoming[0] <= t ? 'now' : 'on ' + upcoming[0]) : 'later') + '.') : h('p', { class: 'detail' }, 'Add a verse in the Verses tab.'),
-        cards.length ? h('button', { class: 'btn', onclick: function () { tab = 'verses'; setTab(); } }, 'Practice') : null));
+        cards.length ? h('p', { class: 'detail' }, 'Next verses are due ' + (upcoming[0] ? (upcoming[0] <= t ? 'now' : 'on ' + upcoming[0]) : 'later') + '.' + (canEndless ? ' You can keep going with long-term verses without changing their due dates.' : '')) : h('p', { class: 'detail' }, 'Add a verse in the Verses tab.'),
+        canEndless ? h('button', { class: 'btn primary big begin', onclick: startEndless, 'aria-label': 'Start endless review' }, 'Endless review') : (cards.length ? h('button', { class: 'btn', onclick: function () { tab = 'verses'; setTab(); } }, 'Practice') : null)));
     } else {
       var d = S.describe(card, t, cfg), inBlock = card.phase === 'block' && !study.free;
       view.appendChild(h('article', { class: 'hero ' + (d.stage === 'recovery' ? 'rec' : card.phase) },
@@ -625,10 +677,10 @@
     var showHint = resting && !showText && study.hint === 1;
     var s = h('section', { class: 'session' });
     s.appendChild(h('div', { class: 's-top' },
-      study.mode === 'result' ? h('span', { class: 's-sp' }) : h('button', { class: 's-close', onclick: closeSession, 'aria-label': 'Close session' }, 'Close'),
-      isDemo() ? h('span', { class: 'demo-flag' }, 'Demo') : h('span', { class: 'mast-meta' }, study.free ? 'Free practice' : PATH_STAGES[pathRank(card, t, cfg)].label)));
+      study.mode === 'result' ? h('span', { class: 's-sp' }) : h('button', { class: 's-close', onclick: closeSession, 'aria-label': study.endless ? 'Stop endless review' : 'Close session' }, study.endless ? 'Stop' : 'Close'),
+      isDemo() ? h('span', { class: 'demo-flag' }, 'Demo') : h('span', { class: 'mast-meta' }, study.endless ? 'Endless review' : study.free ? 'Free practice' : PATH_STAGES[pathRank(card, t, cfg)].label)));
     s.appendChild(refHeading(card.ref, 'h2'));
-    s.appendChild(h('p', { class: 's-stage' }, study.free ? 'Free practice, ' + d.label : d.label));
+    s.appendChild(h('p', { class: 's-stage' }, study.endless ? 'Endless review. Due dates stay as they are.' : study.free ? 'Free practice, ' + d.label : d.label));
     if (study.banner) s.appendChild(h('div', { class: 'banner', role: 'status', onclick: function () { study.banner = ''; renderStudy(); } }, study.banner));
 
     if (inBlock) {
@@ -637,7 +689,8 @@
     }
 
     if (resting) {
-      if (!inBlock && card.phase === 'review' && !study.free) s.appendChild(h('p', { class: 'tallytxt' }, 'Word for word. ' + d.detail.replace(' · ', ', ')));
+      if (!inBlock && card.phase === 'review' && !study.free && !study.endless) s.appendChild(h('p', { class: 'tallytxt' }, 'Word for word. ' + d.detail.replace(' · ', ', ')));
+      if (study.endless) s.appendChild(h('p', { class: 'tallytxt' }, 'Word for word. This does not change the due date.'));
       if (study.correction) s.appendChild(h('p', { class: 'corr' }, 'Say it correctly ' + study.correction.needed + (study.correction.needed === 1 ? ' time: ' : ' times: ') + study.correction.done + ' / ' + study.correction.needed));
       if (showText) s.appendChild(h('p', { class: 'verse' }, card.text));
       else if (showHint) s.appendChild(h('p', { class: 'verse hint' }, G.firstLetterHint(card.text)));
@@ -660,6 +713,7 @@
       var row = h('div', { class: 'actions row quiet' },
         h('button', { class: 'btn', onclick: function () { study.hint = Math.min(2, study.hint + 1); renderStudy(); } }, study.hint === 0 ? 'Hint' : study.hint === 1 ? 'Show verse' : 'Verse shown'),
         h('button', { class: 'btn', onclick: function () { study.typed = !study.typed; renderStudy(); } }, study.typed ? 'Hide typing' : 'Type it'),
+        study.endless ? h('button', { class: 'btn', onclick: function () { advance({ noListen: true }); } }, 'Skip') :
         study.free ? h('button', { class: 'btn', onclick: function () { study.free = false; advance({ noListen: true }); } }, 'End practice') :
           h('button', { class: 'btn', onclick: function () { var n = dueCards().length; if (n > 1) { study.correction = null; advance({ noListen: true }); } else toast('No other cards are due.'); } }, 'Skip'));
       s.appendChild(row);
@@ -667,7 +721,7 @@
         var ta = h('textarea', { id: 'typed', rows: 3, placeholder: 'Type the verse from memory…', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Type the verse from memory' });
         s.appendChild(h('div', { class: 'typed' }, ta, h('button', { class: 'btn primary', onclick: function () { var v = ta.value.trim(); if (v) gradeAttempt(v, 'typed'); } }, 'Grade')));
       }
-      if (card.phase === 'review' && !study.free) s.appendChild(h('div', { class: 'actions row small' },
+      if (card.phase === 'review' && !study.free && !study.endless) s.appendChild(h('div', { class: 'actions row small' },
         h('button', { class: 'link', onclick: function () { restartSequence(card); } }, 'Really struggling? Restart the 5-day sequence')));
     }
     s.appendChild(h('p', { class: 'foot' }, card.translation === 'ESV' ? 'ESV® Bible text © 2001 Crossway. Personal use only.' : ''));
@@ -710,7 +764,7 @@
       host.appendChild(verdictOrb(true));
       return;
     }
-    var title = r.kind === 'correction' ? 'Not yet' : r.kind === 'practice' ? 'Not perfect' : 'Not verbatim';
+    var title = r.kind === 'correction' ? 'Not yet' : (r.kind === 'practice' || r.kind === 'endless') ? 'Not perfect' : 'Not verbatim';
     host.appendChild(verdictOrb(false));
     host.appendChild(h('div', { class: 'result fail' },
       h('h3', { class: 'verdict' }, title),
@@ -719,7 +773,7 @@
     if (!r.committed && r.kind === 'review') host.appendChild(h('p', { class: 'note' }, 'You’ll then repeat it correctly ' + schedCfg().correctRepeats + (schedCfg().correctRepeats === 1 ? ' time' : ' times') + ' before moving on.'));
     host.appendChild(h('div', { class: 'actions row' },
       h('button', { class: 'btn', onclick: retryNoCount }, 'Retry (don’t count)'),
-      h('button', { class: 'btn primary big', onclick: nextPressed }, r.kind === 'review' ? 'Continue: correct it' : 'Try again')));
+      h('button', { class: 'btn primary big', onclick: nextPressed }, r.kind === 'review' ? 'Continue: correct it' : r.kind === 'endless' ? 'Next verse' : 'Try again')));
     if (r.kind === 'review' && !r.committed) host.appendChild(h('div', { class: 'actions row small' },
       h('button', { class: 'link', onclick: function () { restartSequence(card); } }, 'Really struggling? Restart the 5-day sequence')));
   }
@@ -940,6 +994,8 @@
         h('li', null, 'Failed block attempts (wrong verse/length) don’t count toward the tally.'),
         h('li', null, 'Review miss: due again tomorrow; if the verse was past the daily stage it drops back to the daily stage; the correct repeats are graded strictly but never change the schedule.'),
         h('li', null, 'The verse text is hidden while you recite (including day 1). Use Hint for first letters or the full verse. After a miss, and during failure-recovery repeats, the correct text is shown so you can fix it.'),
+        h('li', null, 'When the day’s queue is done, Endless review keeps serving long-term verses with no cap. Attempts are logged and may count toward a streak day, but they never change due dates, review counts, or day-complete logic. Stop returns you to Today.'),
+
         h('li', null, 'Demo mode keeps a separate card deck and log. Turning it on (or Reset, or a demo-version change) reseeds Philippians 2:3–10 into hardcoded stages. Every required count is 1, and finishing a card jumps to the next due card. Audio plays a short chime on pass and a lower tone on fail.'))),
       h('p', { class: 'dim small' }, 'The memorized library and the optional demo verses use ESV® Bible text, © 2001 Crossway, and four early verses in NIV®, © Biblica, included for personal use only — not for redistribution. Add other verses by pasting your own text. English only in v1. All data stays on this device (localStorage).')));
   }
@@ -950,6 +1006,7 @@
     if (tab !== 'study') {
       if (study.sess) { study.sess.cancel(); study.sess = null; if (study.mode === 'listening') study.mode = 'idle'; }
       Speech.releaseStream(); clearTimeout(study.timer); study.inSession = false;
+      if (study.endless) { study.endless = false; study.endlessSeen = []; study.cardId = null; study.correction = null; study.result = null; study.mode = 'idle'; }
     }
     window.scrollTo(0, 0);
     if (tab === 'study') {
@@ -978,9 +1035,10 @@
     state: function () { return { cards: cards, log: log, study: study, settings: settings, demo: isDemo() }; },
     // 'study' opens the focused recite session for the current card; goToday() shows the Today screen instead
     setTab: function (t) { tab = t; if (t === 'study') study.inSession = true; setTab(); },
-    goToday: function () { tab = 'study'; study.inSession = false; study.mode = 'idle'; study.result = null; setTab(); },
+    goToday: function () { if (study.endless) { study.endless = false; study.endlessSeen = []; study.cardId = null; } tab = 'study'; study.inSession = false; study.mode = 'idle'; study.result = null; setTab(); },
     nextPressed: nextPressed, toggleOverride: toggleOverride,
-    setDemoMode: setDemoMode, playGradeSound: playGradeSound
+    setDemoMode: setDemoMode, playGradeSound: playGradeSound,
+    startEndless: startEndless, stopEndless: stopEndless
   };
   setTab();
 })();

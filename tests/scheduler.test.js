@@ -192,3 +192,61 @@ test('migrateLibrary removes matching placeholders, adds library verses, stays i
   assert.equal(dup.cards.filter(c => S.normRef(c.ref) === S.normRef('Romans 3:23')).length, 1);
   assert.equal(dup.cards.find(c => c.id === 'user-1').text, 'x');
 });
+
+test('isLongTermReview is weekly/monthly/lifetime only, not daily, block, or recovery', () => {
+  const life = Object.assign(S.makeCard({ id: 'life', ref: 'Life 1:1', text: 'x' }, T0), {
+    phase: 'review', reviewStart: S.addDays(T0, -2000), due: S.addDays(T0, 40), lastAttempt: '2019-01-01'
+  });
+  const weekly = Object.assign(S.makeCard({ id: 'wk', ref: 'Week 1:1', text: 'x' }, T0), {
+    phase: 'review', reviewStart: S.addDays(T0, -60), due: T0, lastAttempt: T0
+  });
+  const daily = Object.assign(S.makeCard({ id: 'day', ref: 'Day 1:1', text: 'x' }, T0), {
+    phase: 'review', reviewStart: T0, due: T0, lastAttempt: T0
+  });
+  const rec = Object.assign(S.makeCard({ id: 'rec', ref: 'Rec 1:1', text: 'x' }, T0), {
+    phase: 'review', reviewStart: S.addDays(T0, -2000), due: T0, lastAttempt: T0,
+    pendingCorrection: { needed: 3, done: 0 }
+  });
+  const block = S.makeCard({ id: 'blk', ref: 'Block 1:1', text: 'x' }, T0);
+  assert.equal(S.isLongTermReview(life, T0), true);
+  assert.equal(S.isLongTermReview(weekly, T0), true);
+  assert.equal(S.isLongTermReview(daily, T0), false);
+  assert.equal(S.isLongTermReview(rec, T0), false);
+  assert.equal(S.isLongTermReview(block, T0), false);
+  assert.equal(S.isLongTermReview(null, T0), false);
+});
+
+test('pickEndless: least-recent first, no repeats until a full cycle, due dates untouched', () => {
+  function lt(id, last, due) {
+    return Object.assign(S.makeCard({ id: id, ref: 'Book 1:' + id, text: 'text ' + id }, T0), {
+      phase: 'review', reviewStart: S.addDays(T0, -2000), due: due, lastAttempt: last, memorized: last
+    });
+  }
+  const c = lt('c', '2019-01-01', '2027-03-01');
+  const a = lt('a', '2020-01-01', '2027-01-01');
+  const b = lt('b', '2021-01-01', '2027-02-01');
+  const daily = Object.assign(S.makeCard({ id: 'd', ref: 'Daily 1:1', text: 'd' }, T0), {
+    phase: 'review', reviewStart: T0, due: T0, lastAttempt: '2000-01-01'
+  });
+  const rec = Object.assign(lt('r', '2000-01-01', '2027-04-01'), { pendingCorrection: { needed: 3, done: 0 } });
+  const block = S.makeCard({ id: 'blk', ref: 'Block 1:1', text: 'b' }, T0);
+  const cards = [a, b, c, daily, rec, block];
+  const snap = cards.map(x => ({ id: x.id, due: x.due, lastAttempt: x.lastAttempt, phase: x.phase, pending: x.pendingCorrection || null }));
+  let seen = [], last = null, order = [];
+  for (let i = 0; i < 6; i++) {
+    const r = S.pickEndless(cards, seen, last, T0);
+    assert.ok(r.card, 'expected a pick at step ' + i);
+    assert.ok(['a', 'b', 'c'].includes(r.card.id));
+    if (r.resetSeen) seen = [];
+    if (i < 3) assert.equal(r.cycled, false);
+    if (i === 3) assert.equal(r.cycled, true);
+    order.push(r.card.id);
+    if (seen.indexOf(r.card.id) < 0) seen.push(r.card.id);
+    last = r.card.id;
+  }
+  assert.deepEqual(order.slice(0, 3), ['c', 'a', 'b']);
+  assert.equal(order[3], 'c', 'after a full cycle, skip the card just finished and restart with the least-recent');
+  assert.equal(new Set(order.slice(0, 3)).size, 3);
+  assert.deepEqual(cards.map(x => ({ id: x.id, due: x.due, lastAttempt: x.lastAttempt, phase: x.phase, pending: x.pendingCorrection || null })), snap);
+  assert.equal(S.pickEndless([daily, block], [], null, T0).card, null);
+});

@@ -116,27 +116,92 @@
 
   function round(x) { return Math.round(x * 1000) / 1000; }
 
+  // ---- Strict-mode sound-alike handling --------------------------------------------------------------------------------
+  // The recogniser hears sounds, not spelling, so a few differences are not mistakes by the speaker. These are shown in the diff as
+  // "accepted" (counted as correct, never hidden) so a wrong acceptance is always visible and can be reported.
+  //
+  // 1) Compounds: the same sounds split differently ("there for" = "therefore", "in to" = "into", "any one" = "anyone").
+  //    Generic rule: two adjacent heard words whose spelling joins into a word of the verse, or one heard word that equals two
+  //    adjacent verse words joined. Contractions and the "therefore" family are spelled out in CONTRACTIONS because "im" is not "i"+"m" and "there"+"for" is "therefor".
+  var CONTRACTIONS = {
+    im: ['i', 'am'], ive: ['i', 'have'], youre: ['you', 'are'], youve: ['you', 'have'], youll: ['you', 'will'], weve: ['we', 'have'],
+    theyre: ['they', 'are'], theyve: ['they', 'have'], hes: ['he', 'is'], shes: ['she', 'is'], thats: ['that', 'is'],
+    whos: ['who', 'is'], theres: ['there', 'is'], dont: ['do', 'not'], didnt: ['did', 'not'], doesnt: ['does', 'not'],
+    isnt: ['is', 'not'], arent: ['are', 'not'], cant: ['can', 'not'], cannot: ['can', 'not'], lets: ['let', 'us'],
+    // spelled differently from the plain concatenation (there+for is "therefor"), so listed by hand
+    therefore: ['there', 'for'], wherefore: ['where', 'for']
+  };
+  function isJoin(x, y, z) { return z === x + y || (CONTRACTIONS[z] && CONTRACTIONS[z][0] === x && CONTRACTIONS[z][1] === y); }
+
+  // 2) Words that sound the same. HOMOPHONE_GROUPS are true homophones (either direction). HEARD_AS lists a verse word and the other
+  //    words a recogniser reliably produces for it (verse word -> heard words); these are only accepted in that direction.
+  //    Deliberately NOT included: on/in and from/for (distinct words that differ in meaning; a real slip, e.g. Galatians 6:14 "for"
+  //    where the verse says "from"), a/the, and/an, is/his, of/a, and anything that changes tense or number (sin/sinned).
+  var HOMOPHONE_GROUPS = [
+    ['their', 'there', 'theyre'], ['to', 'too', 'two'], ['no', 'know'], ['new', 'knew'], ['one', 'won'], ['son', 'sun'], ['see', 'sea'],
+    ['hear', 'here'], ['right', 'write', 'rite'], ['would', 'wood'], ['whole', 'hole'], ['holy', 'wholly'], ['peace', 'piece'],
+    ['pray', 'prey'], ['rain', 'reign'], ['meet', 'meat'], ['heal', 'heel'], ['weak', 'week'], ['wait', 'weight'], ['made', 'maid'],
+    ['way', 'weigh'], ['blessed', 'blest'], ['your', 'youre'], ['i', 'eye'], ['heard', 'herd'], ['forth', 'fourth'], ['lo', 'low'],
+    ['by', 'buy', 'bye'], ['be', 'bee'], ['great', 'grate'], ['sight', 'site'], ['soul', 'sole']
+  ];
+  var HEARD_AS = {
+    utter: ['other'], are: ['or'], prophets: ['profits'], prophet: ['profit']
+  };
+  var HOMO = {};
+  function addHomo(t, h) { (HOMO[t] = HOMO[t] || {})[h] = true; }
+  HOMOPHONE_GROUPS.forEach(function (g) { g.forEach(function (a) { g.forEach(function (b) { if (a !== b) addHomo(a, b); }); }); });
+  Object.keys(HEARD_AS).forEach(function (t) { HEARD_AS[t].forEach(function (h) { addHomo(t, h); }); });
+  /** true when heard word h counts as target word t because they sound the same (identical words are handled by the caller) */
+  function soundsAlike(h, t) { return !!(HOMO[t] && HOMO[t][h]); }
+
+  /** Rewrites the heard tokens against the verse tokens: merges/splits compounds. Returns [{tok, raw, compound}] */
+  function alignHeard(A, B) {
+    var inB = {}, out = [], i, k;
+    B.forEach(function (t) { inB[t] = true; });
+    var verseWords = Object.keys(inB);
+    for (i = 0; i < A.length; i++) {
+      var a = A[i], nxt = A[i + 1], done = false;
+      if (nxt != null && !(inB[a] && inB[nxt])) {
+        // two heard words that join into one verse word ("there" + "for" -> "therefore")
+        for (k = 0; k < verseWords.length; k++) {
+          if (isJoin(a, nxt, verseWords[k])) { out.push({ tok: verseWords[k], raw: a + ' ' + nxt, compound: true }); i++; done = true; break; }
+        }
+      }
+      if (!done && !inB[a]) {
+        // one heard word that is two adjacent verse words ("into" for "in to", "im" for "I am")
+        for (k = 0; k + 1 < B.length; k++) {
+          if (isJoin(B[k], B[k + 1], a)) { out.push({ tok: B[k], raw: a, compound: true }, { tok: B[k + 1], raw: a, compound: true, part: true }); done = true; break; }
+        }
+      }
+      if (!done) out.push({ tok: a, raw: a });
+    }
+    return out;
+  }
+
   /**
    * Strict word-level diff via Levenshtein alignment (sub/ins/del cost 1).
    * Returns ops in target order with extras interleaved:
-   *  {type:'match'|'sub'|'missed'|'extra', target, heard, id}
+   *  {type:'match'|'accepted'|'sub'|'missed'|'extra', target, heard, id}
    *   match  — word said correctly
+   *   accepted — a sound-alike or differently-split word counted as correct (kind: 'soundalike'|'compound'; heard holds what was heard)
    *   sub    — a different word was said in place of `target`
    *   missed — `target` word was not said
    *   extra  — `heard` word was said that is not in the verse
    */
   function diffWords(transcript, target) {
-    var A = normalize(transcript, { dropFillers: true });  // heard
+    var A0 = normalize(transcript, { dropFillers: true });  // heard
     var U = targetUnits(target);                            // target units
     var B = U.map(function (u) { return u.tok; });
+    var AO = alignHeard(A0, B), A = AO.map(function (x) { return x.tok; });
     var n = A.length, m = B.length, i, j;
+    function same(a, b) { return a === b || soundsAlike(a, b); }
     var D = [];
     for (i = 0; i <= n; i++) { D.push(new Array(m + 1)); D[i][0] = i; }
     for (j = 0; j <= m; j++) D[0][j] = j;
     for (i = 1; i <= n; i++) {
       for (j = 1; j <= m; j++) {
         D[i][j] = Math.min(
-          D[i - 1][j - 1] + (A[i - 1] === B[j - 1] ? 0 : 1),
+          D[i - 1][j - 1] + (same(A[i - 1], B[j - 1]) ? 0 : 1),
           D[i - 1][j] + 1,   // extra heard word
           D[i][j - 1] + 1    // missed target word
         );
@@ -145,9 +210,12 @@
     var ops = [];
     i = n; j = m;
     while (i > 0 || j > 0) {
-      if (i > 0 && j > 0 && D[i][j] === D[i - 1][j - 1] + (A[i - 1] === B[j - 1] ? 0 : 1)) {
-        var same = A[i - 1] === B[j - 1];
-        ops.push({ type: same ? 'match' : 'sub', target: U[j - 1].display, heard: A[i - 1] });
+      if (i > 0 && j > 0 && D[i][j] === D[i - 1][j - 1] + (same(A[i - 1], B[j - 1]) ? 0 : 1)) {
+        var ao = AO[i - 1], isSame = A[i - 1] === B[j - 1], t = U[j - 1].display;
+        if (ao.compound) ops.push({ type: 'accepted', kind: 'compound', target: t, heard: ao.raw });
+        else if (isSame) ops.push({ type: 'match', target: t, heard: A[i - 1] });
+        else if (soundsAlike(A[i - 1], B[j - 1])) ops.push({ type: 'accepted', kind: 'soundalike', target: t, heard: A[i - 1] });
+        else ops.push({ type: 'sub', target: t, heard: A[i - 1] });
         i--; j--;
       } else if (j > 0 && D[i][j] === D[i][j - 1] + 1) {
         ops.push({ type: 'missed', target: U[j - 1].display, heard: null });
@@ -159,16 +227,37 @@
     }
     ops.reverse();
     ops.forEach(function (o, k) { o.id = k; });
-    return { ops: ops, distance: D[n][m], heardWords: n, targetWords: m, summary: summarize(ops, []) };
+    return { ops: ops, distance: D[n][m], heardWords: A0.length, targetWords: m, summary: summarize(ops, []) };
+  }
+
+  /**
+   * Translation notes. entry = {ESV:[words only ESV uses for this verse], NIV:[...]} (see translation-notes.js).
+   * For each missed/swapped/extra word whose heard form belongs to the OTHER translation of this verse, returns
+   * {id, word, translation}. It is only a note: the word is still a miss.
+   */
+  function translationNotes(ops, entry, cardTranslation) {
+    if (!entry || (cardTranslation !== 'ESV' && cardTranslation !== 'NIV')) return [];
+    var other = cardTranslation === 'ESV' ? 'NIV' : 'ESV', set = {}, out = [];
+    (entry[other] || []).forEach(function (w) { set[w] = true; });
+    var own = {}; (entry[cardTranslation] || []).forEach(function (w) { own[w] = true; });
+    ops.forEach(function (o) {
+      if ((o.type !== 'sub' && o.type !== 'extra') || !o.heard) return;
+      var h = o.heard, forms = [h, h.replace(/s$/, ''), h.replace(/es$/, ''), h.replace(/ed$/, ''), h.replace(/d$/, ''), h.replace(/ing$/, '')];
+      for (var i = 0; i < forms.length; i++) {
+        if (forms[i].length > 2 && set[forms[i]] && !own[forms[i]]) { out.push({ id: o.id, word: h, translation: other }); return; }
+      }
+    });
+    return out;
   }
 
   /** Count errors given a list/Set of overridden op ids ("recognizer error" taps). */
   function summarize(ops, overridden) {
     var ov = {};
     (overridden || []).forEach ? (overridden.forEach(function (x) { ov[x] = true; })) : null;
-    var s = { errors: 0, overridden: 0, missed: 0, extra: 0, sub: 0, pass: true, flagged: 0 };
+    var s = { errors: 0, overridden: 0, missed: 0, extra: 0, sub: 0, pass: true, flagged: 0, accepted: 0 };
     ops.forEach(function (o) {
       if (o.type === 'match') return;
+      if (o.type === 'accepted') { s.accepted++; return; }   // sound-alike or compound: counts as correct, still shown
       s.flagged++;
       if (ov[o.id]) { s.overridden++; return; }
       s.errors++; s[o.type]++;
@@ -212,7 +301,7 @@
   return {
     normalize: normalize, normalizeWord: normalizeWord, numberToWords: numberToWords,
     lcsLength: lcsLength, gradeLoose: gradeLoose, diffWords: diffWords,
-    summarize: summarize, gradeStrict: gradeStrict, isNoise: isNoise,
+    summarize: summarize, gradeStrict: gradeStrict, translationNotes: translationNotes, soundsAlike: soundsAlike, isNoise: isNoise,
     firstLetterHint: firstLetterHint, cleanPastedText: cleanPastedText
   };
 });

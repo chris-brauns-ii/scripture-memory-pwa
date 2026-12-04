@@ -28,10 +28,12 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   const ev = async expr => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails)); return r.result.result.value; };
   await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    window.__smNoPreload = true;
     window.__fakeSpeech = { say: null, started: 0 };
     window.SpeechRecognition = window.webkitSpeechRecognition = function () {
       const r = this; r.start = () => { __fakeSpeech.started++; setTimeout(() => r.onstart && r.onstart(), 10);
         if (__fakeSpeech.error) { const er = __fakeSpeech.error; __fakeSpeech.error = null; setTimeout(() => r.onerror && r.onerror({ error: er }), 60); return; }
+        if (__fakeSpeech.silent) return;   // a recogniser that stalls: never returns anything
         const words = (__fakeSpeech.say || '').split(' '); let acc = [];
         words.forEach((w, i) => setTimeout(() => { if (r._stop) return; acc.push(w);
           const res = [{ 0: { transcript: acc.join(' ') }, isFinal: i === words.length - 1, length: 1 }]; res.length = 1;
@@ -409,7 +411,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
 
 
 
-  // ================= debug log (sm-v17) =================
+  // ================= debug log (sm-v18) =================
   const pyCheck = (file) => require('node:child_process').execFileSync('python3', ['-c', 'import zipfile,sys,json;z=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;print(json.dumps(z.namelist()))', file]).toString().trim();
   const DBG = 'window.__sm.debug', DL = 'DebugLog';
   const records = async () => JSON.parse(await ev(`${DL}.buildExport({}).then(async x=>JSON.stringify(DebugLog.readZip(x.bytes).filter(f=>f.name==='attempts.json').map(f=>JSON.parse(new TextDecoder().decode(f.data)).attempts)[0]))`));
@@ -425,7 +427,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
     const r0 = real[0];
     const need = ['id', 'ts', 'cardId', 'ref', 'translation', 'kind', 'stage', 'engine', 'refText', 'transcript', 'interim', 'score', 'thresholds', 'decision', 'overrides', 'hint', 'typed', 'durations', 'appVersion', 'userAgent', 'clip', 'session'];
     ok(need.every(k => k in r0), 'debug log: a record has every field (' + need.filter(k => !(k in r0)).join(',') + ' missing)');
-    ok(r0.appVersion === 'sm-v17' && /HeadlessChrome|Chrome/.test(r0.userAgent), 'debug log: app version and user agent are recorded');
+    ok(r0.appVersion === 'sm-v18' && /HeadlessChrome|Chrome/.test(r0.userAgent), 'debug log: app version and user agent are recorded');
     ok(r0.decision.pass === true && r0.thresholds.mode === 'strict' && r0.score.errors === 0 && r0.final && r0.final.pass === true && r0.committed === true, 'debug log: strict decision, thresholds, score and committed outcome recorded');
     ok(r0.interim.length >= 1 && r0.durations.listenMs > 0 && r0.durations.firstResultMs > 0 && r0.durations.timeToResultMs > 0, 'debug log: interim transcripts and listen / result timings recorded');
     ok(r0.clip.stored === true && r0.clip.bytes > 500 && /webm|mp4|ogg/.test(r0.clip.mime) && r0.clip.status === 'recorded', 'debug log: the fake mic clip is linked to the record (' + r0.clip.bytes + ' bytes, ' + r0.clip.mime + ')');
@@ -489,7 +491,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   await sleep(300);
 
   // 4) export: zip has attempts.json, attempts.csv, audio/<timestamp>_<ref>.<ext>; python's zipfile (CRC-checked) opens it
-  const exp = await ev(`DebugLog.buildExport({appVersion:'sm-v17'}).then(x=>({name:x.name,files:x.files,attempts:x.attempts,clips:x.clips,b64:btoa(String.fromCharCode(...x.bytes))}))`);
+  const exp = await ev(`DebugLog.buildExport({appVersion:'sm-v18'}).then(x=>({name:x.name,files:x.files,attempts:x.attempts,clips:x.clips,b64:btoa(String.fromCharCode(...x.bytes))}))`);
   fs.mkdirSync('/tmp/sm-debug-e2e', { recursive: true });
   const zipPath = '/tmp/sm-debug-e2e/' + exp.name;
   fs.writeFileSync(zipPath, Buffer.from(exp.b64, 'base64'));
@@ -651,8 +653,129 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   await sleep(200);
   ok(await ev('window.__sm.state().cards.find(c=>c.id==="e2e-noise").blockReps') === 11, 'noise: a real recitation still counts as a rep');
 
+  // ================= sm-v18: sound-alikes, translation notes, Whisper grading, clip heuristic =================
+  await ev(`(()=>{ if (window.__RealMR) window.MediaRecorder = window.__RealMR; const sm=window.__sm; sm.debug.clipState.off=false; sm.debug.clipState.reason=''; sm.debug.clipState.suspects=0; sm.state().settings.saveClips=true; sm.state().settings.autoListen=false; const cs=sm.state().cards; cs.forEach(c=>{ if (c.phase !== 'review') { c.phase='review'; c.due='2099-12-01'; } }); Store.saveCards(cs,false); })()`);
+  const openCard = (ref) => ev(`(()=>{ const sm=window.__sm, t=sm.state(); const c=t.cards.find(x=>x.ref===${JSON.stringify(ref)}); t.study.cardId=c.id; t.study.endless=false; t.study.free=false; t.study.correction=null; t.study.result=null; t.study.mode='idle'; t.study.hint=0; t.study.inSession=true; sm.setTab('study'); return c.text; })()`);
+  // accepted sound-alike: passes, shown as accepted, still on screen long enough to read
+  {
+    const txt = await openCard('Matthew 5:11');
+    await ev(`window.__sm.gradeAttempt(${JSON.stringify(txt.replace('utter', 'other'))}, 'typed')`);
+    await sleep(250);
+    ok(await ev('window.__sm.state().study.result.diff.pass') === true && await ev('window.__sm.state().study.result.diff.summary.accepted') === 1, 'accepted: "other" for "utter" passes and is counted as accepted');
+    ok(await ev('!!document.querySelector(".diff .w.acc small") && document.querySelector(".diff .w.acc small").textContent') === 'other', 'accepted: the passing result still shows the word, marked accepted, with what was heard');
+    ok(/Counted as correct: .other. for .utter./.test(await ev('document.querySelector(".s-status").textContent')), 'accepted: the status line says what was counted');
+    const rec = (await records()).filter(r => r.ref === 'Matthew 5:11').slice(-1)[0];
+    ok(rec && rec.diff.some(o => o.type === 'accepted' && o.kind === 'soundalike') && rec.score.accepted === 1 && /sound-alike/.test(rec.decision.why), 'accepted: the debug record keeps the accepted op, its kind and the reason');
+    await ev('window.__sm.nextPressed()'); await sleep(100);
+  }
+  // translation note: still a miss
+  {
+    const txt = await openCard('2 Corinthians 5:14');
+    await ev(`window.__sm.gradeAttempt(${JSON.stringify(txt.replace('compels', 'controls'))}, 'typed')`);
+    await sleep(250);
+    ok(await ev('window.__sm.state().study.result.diff.pass') === false, 'translation note: the other translation\'s word is still a miss');
+    const note = await ev('(document.querySelector(".trnote")||{}).textContent||""');
+    ok(/controls/.test(note) && /ESV wording/.test(note) && /NIV/.test(note) && /still counts as a miss/.test(note), 'translation note: says it is the ESV wording on an NIV card (' + note + ')');
+    const rec = (await records()).filter(r => r.ref === '2 Corinthians 5:14').slice(-1)[0];
+    ok(rec && rec.translationNotes && rec.translationNotes[0].word === 'controls' && rec.translationNotes[0].translation === 'ESV', 'translation note: recorded in the debug record');
+    await ev('window.__sm.nextPressed()'); await sleep(100);
+    const txt2 = await openCard('Romans 5:8');
+    await ev(`window.__sm.gradeAttempt(${JSON.stringify(txt2.replace('shows', 'banana'))}, 'typed')`); await sleep(250);
+    ok(await ev('!document.querySelector(".trnote")'), 'translation note: a word from neither translation gets no note');
+    await ev('window.__sm.nextPressed()'); await sleep(100);
+  }
+  // Whisper re-reads the clip for strict attempts (policy 'whisper' default), Web Speech stays the fallback
+  const REF = 'Philippians 2:3';
+  const hy = async (wsSay, whisperExpr, setup) => {
+    const prep = () => ev(`(()=>{ const sm=window.__sm, t=sm.state(); t.settings.autoListen=true; const today=Scheduler.today(t.settings.dayOffset||0); t.cards.forEach(c=>{ c.phase='review'; c.due='2099-12-01'; c.consecutiveFails=0; c.pendingCorrection=null; });
+      const c=t.cards.find(x=>x.ref===${JSON.stringify(REF)}); c.due=today; c.consecutiveFails=0; c.pendingCorrection=null; Store.saveCards(t.cards,false);
+      t.study.cardId=null; t.study.lastCardId=null; t.study.endless=false; t.study.free=false; t.study.correction=null; t.study.result=null; t.study.mode='idle'; t.study.paused=false; t.study.typed=false; t.study.marks=[]; t.study.inSession=false; sm.goToday(); return c.text; })()`);
+    await prep(); await sleep(300);   // leaving a pending result can still commit a miss and move a card; settle that first
+    const txt = await prep();
+    await sleep(120);
+    if (setup) await ev(setup);
+    await ev(`window.__wh = ${JSON.stringify(typeof whisperExpr === 'function' ? whisperExpr(txt) : whisperExpr)}`);
+    await ev('DebugLog.clear()');
+    await ev(`window.__fakeSpeech.say = ${JSON.stringify(wsSay(txt))}`);
+    await ev('document.querySelector(".hero .begin").click()');
+    let rec = null;
+    for (let i = 0; i < 100 && !rec; i++) { await sleep(150); rec = (await records()).find(r => r.ref === REF && r.transcript); }
+    await ev('window.__fakeSpeech.say = ""'); await ev('window.__sm.state().settings.autoListen=false');
+    await sleep(250);
+    return { txt, rec };
+  };
+  const swap = t => t.replace('humility', 'humble');
+  const OK_STUB = 'window.__sm.debug.fakeWhisper(async (clip) => (window.__wh == null ? { error: "boom" } : { text: window.__wh, ms: 7 }))';
+  const reset = 'window.__sm.state().settings.strictAsr="whisper"; window.__sm.debug.whisperState.failed=false; window.__sm.debug.whisperState.fails=0; window.__sm.debug.whisperState.phase="loading";';
+  {
+    const { txt, rec } = await hy(swap, t => t, reset + OK_STUB);
+    ok(rec && rec.asr && rec.asr.used === 'whisper' && rec.engine === 'webspeech+whisper' && rec.asr.webspeechText === swap(txt) && rec.asr.whisperText === txt && rec.asr.whisperMs === 7, 'whisper: a strict attempt is graded on the Whisper re-read (browser speech heard "humble", Whisper heard the verse) ' + JSON.stringify(rec && [rec.asr, rec.engine, rec.decision]));
+    ok(rec && rec.decision.pass === true && rec.final && rec.final.pass === true, 'whisper: the recogniser error is no longer a fail');
+    ok(rec && rec.durations.transcribeMs === 7 && rec.clip.stored === true, 'whisper: transcribe time and the clip are still recorded');
+  }
+  {
+    const { rec } = await hy(swap, null, reset + OK_STUB);
+    ok(rec && rec.asr.used === 'webspeech' && /boom/.test(rec.asr.why) && rec.decision.pass === false && rec.engine === 'webspeech', 'whisper fallback: an error falls back to what browser speech heard (graded as before) ' + JSON.stringify(rec && [rec.asr, rec.engine, rec.decision]));
+  }
+  {
+    const { rec } = await hy(swap, 'x', reset + 'window.__sm.debug.fakeWhisper(null); window.__sm.state().settings.strictModel="Xenova/whisper-tiny.en"');
+    await ev('window.__sm.state().settings.strictModel="Xenova/whisper-base.en"');
+    ok(rec && rec.asr.used === 'webspeech' && /not ready/.test(rec.asr.why) && rec.decision.pass === false, 'whisper fallback: model not downloaded yet -> browser speech grades, with the reason recorded ' + JSON.stringify(rec && [rec.asr, rec.engine, rec.decision]));
+  }
+  {
+    const { rec } = await hy(swap, 'humility', reset + OK_STUB);
+    ok(rec && rec.asr.used === 'webspeech' && /far fewer words/.test(rec.asr.why), 'whisper fallback: a suspiciously short Whisper result is not trusted');
+  }
+  {
+    const { txt, rec } = await hy(t => t, swap, reset + OK_STUB + ';window.__sm.state().settings.strictAsr="either"');
+    ok(rec && rec.asr.policy === 'either' && rec.asr.used === 'webspeech' && rec.decision.pass === true && /either/.test(rec.asr.why), '"either" policy: Whisper slipped, browser speech was clean -> graded on the cleaner transcript (' + (rec && rec.asr.why) + ')');
+  }
+  {
+    const { rec } = await hy(swap, t => t, reset + OK_STUB + ';window.__sm.state().settings.strictAsr="webspeech"');
+    ok(rec && !rec.asr && rec.engine === 'webspeech' && rec.decision.pass === false, 'browser-speech-only setting: Whisper is not consulted');
+  }
+  {
+    // three failures in a row pause Whisper for the session
+    for (let i = 0; i < 3; i++) await hy(swap, null, i === 0 ? reset + OK_STUB : '');
+    ok(await ev('window.__sm.debug.whisperState.failed') === true, 'whisper fallback: three failures in a row pause Whisper for the session');
+    await ev(reset);
+  }
+  {
+    // Endless uses it too
+    await ev(reset + OK_STUB + ';window.__sm.state().settings.autoListen=true');
+    const txt = await ev(`(()=>{ const t=window.__sm.state(); return t.cards.find(x=>x.ref===${JSON.stringify(REF)}).text; })()`);
+    await ev(`window.__wh = ${JSON.stringify(txt)}`);
+    await ev(`window.__fakeSpeech.say = ${JSON.stringify(swap(txt))}`);
+    await ev('DebugLog.clear()');
+    await ev('window.__sm.startEndless()');
+    let rec = null;
+    for (let i = 0; i < 100 && !rec; i++) { await sleep(150); rec = (await records()).find(r => r.kind === 'endless' && r.transcript); }
+    ok(rec && rec.asr && rec.asr.policy === 'whisper' && rec.asr.whisperText, 'whisper: Endless attempts are re-read too (card ' + (rec && rec.ref) + ')');
+    await ev('window.__fakeSpeech.say = ""'); await ev('window.__sm.state().settings.autoListen=false'); await sleep(300);
+    await ev('window.__sm.stopEndless()'); await sleep(200);
+  }
+  // Clip heuristic: a loud listen with no result is a suspect, not a verdict
+  {
+    await ev(`(()=>{ const d=window.__sm.debug; d.fakeWhisper(null); d.clipState.off=false; d.clipState.reason=''; d.clipState.suspects=0; })()`);
+    await ev('window.__sm.debug.suspect("loud, nothing recognised")'); await ev('window.__sm.debug.suspect("loud, nothing recognised")');
+    ok(await ev('window.__sm.debug.clipState.off') === false && await ev('window.__sm.debug.clipState.suspects') === 2, 'clip heuristic: two loud no-result listens do not switch clip capture off');
+    await ev('window.__sm.debug.suspect("loud, nothing recognised")');
+    ok(await ev('window.__sm.debug.clipState.off') === true && /3 times in a row/.test(await ev('window.__sm.debug.clipState.reason')), 'clip heuristic: three in a row do (and the reason says so)');
+    await ev(`(()=>{ const d=window.__sm.debug; d.clipState.off=false; d.clipState.reason=''; d.clipState.suspects=0; })()`);
+    // a real no-result listen with the fake mic's (loud) beep: counted once, clips stay on
+    await ev(`(()=>{ const sm=window.__sm, t=sm.state(); t.settings.autoListen=true; t.settings.strictAsr='webspeech'; const today=Scheduler.today(t.settings.dayOffset||0); t.cards.forEach(c=>{ c.phase='review'; c.due='2099-12-01'; c.consecutiveFails=0; c.pendingCorrection=null; });
+      const c=t.cards.find(x=>x.ref==='Philippians 2:3'); c.due=today; Store.saveCards(t.cards,false); t.study.cardId=null; t.study.result=null; t.study.mode='idle'; t.study.paused=false; t.study.inSession=false; t.study.idleRetries=0; sm.goToday(); })()`);
+    await ev('window.__fakeSpeech.say = ""; window.__fakeSpeech.silent = true'); await ev('DebugLog.clear()');
+    await ev('document.querySelector(".hero .begin").click()');
+    let s = 0; for (let i = 0; i < 110 && !s; i++) { await sleep(200); s = await ev('window.__sm.debug.clipState.suspects'); }
+    ok(s >= 1 && await ev('window.__sm.debug.clipState.off') === false, 'clip heuristic: one real loud listen with no result is counted as a suspect, clip capture stays on (suspects=' + s + ' ' + await ev('JSON.stringify({m:window.__sm.state().study.mode,c:window.__sm.state().study.cardId,cs:window.__sm.debug.clipState})') + ')');
+    await ev('window.__fakeSpeech.silent = false; window.__sm.state().settings.autoListen=false; window.__sm.state().study.paused=true');
+    await ev('[...document.querySelectorAll(".actions button")].find(b=>b.textContent==="Pause")?.click()'); await sleep(200);
+    await ev(`(()=>{ const d=window.__sm.debug; d.clipState.suspects=0; window.__sm.state().settings.strictAsr='whisper'; })()`);
+  }
+
   ok(await ev('document.fonts.ready.then(()=>document.fonts.check("16px Newsreader") && document.fonts.check("16px Vollkorn") && document.fonts.check("16px Hanken Grotesk"))'), 'self-hosted Newsreader, Vollkorn and Hanken Grotesk are loaded');
-  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v17"))'), 'service worker cache is sm-v17 (includes fonts)');
+  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v18"))'), 'service worker cache is sm-v18 (includes fonts)');
   ok(errors.length === 0, 'no JS errors/console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(fails ? `\n${fails} FAILED` : '\nAll e2e checks passed');
   ws.close(); ch.kill(); await sleep(300); try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}

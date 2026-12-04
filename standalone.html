@@ -1178,6 +1178,15 @@ body.in-session #view { padding: 0; }
 /* Debug log (Settings): the status line and share buttons only take space once an export has run. */
 #dbgmsg:empty, #dbgready:empty { display: none; }
 
+/* sm-v18: accepted sound-alikes (counted correct, always visible) and translation notes */
+.diff .w.acc { display: inline-block; border-bottom: 2px dotted var(--color-accent); line-height: 1.15; vertical-align: bottom; text-align: center; }
+.diff .w.acc small { display: block; font-family: var(--font-body); font-size: var(--text-xs); font-style: normal; color: var(--color-accent); line-height: 1.1; }
+.diff .w.acc.part { padding-top: 0; }
+.diffbox { display: grid; gap: var(--space-xs); }
+.trnote { margin: 0; font-family: var(--font-body); font-size: var(--text-sm); line-height: var(--leading-snug); color: var(--color-ink-2); border-left: 2px solid var(--color-warn); padding-left: var(--space-xs); max-width: 32em; }
+.s-status.note { color: var(--color-ink-2); }
+.diff .w.bad.sub small { margin-right: var(--space-2xs, 4px); font-size: 0.8em; text-decoration: line-through; opacity: 0.8; }
+
 </style>
 </head>
 <body data-sky="night" data-mood="idle">
@@ -1310,27 +1319,92 @@ body.in-session #view { padding: 0; }
 
   function round(x) { return Math.round(x * 1000) / 1000; }
 
+  // ---- Strict-mode sound-alike handling --------------------------------------------------------------------------------
+  // The recogniser hears sounds, not spelling, so a few differences are not mistakes by the speaker. These are shown in the diff as
+  // "accepted" (counted as correct, never hidden) so a wrong acceptance is always visible and can be reported.
+  //
+  // 1) Compounds: the same sounds split differently ("there for" = "therefore", "in to" = "into", "any one" = "anyone").
+  //    Generic rule: two adjacent heard words whose spelling joins into a word of the verse, or one heard word that equals two
+  //    adjacent verse words joined. Contractions and the "therefore" family are spelled out in CONTRACTIONS because "im" is not "i"+"m" and "there"+"for" is "therefor".
+  var CONTRACTIONS = {
+    im: ['i', 'am'], ive: ['i', 'have'], youre: ['you', 'are'], youve: ['you', 'have'], youll: ['you', 'will'], weve: ['we', 'have'],
+    theyre: ['they', 'are'], theyve: ['they', 'have'], hes: ['he', 'is'], shes: ['she', 'is'], thats: ['that', 'is'],
+    whos: ['who', 'is'], theres: ['there', 'is'], dont: ['do', 'not'], didnt: ['did', 'not'], doesnt: ['does', 'not'],
+    isnt: ['is', 'not'], arent: ['are', 'not'], cant: ['can', 'not'], cannot: ['can', 'not'], lets: ['let', 'us'],
+    // spelled differently from the plain concatenation (there+for is "therefor"), so listed by hand
+    therefore: ['there', 'for'], wherefore: ['where', 'for']
+  };
+  function isJoin(x, y, z) { return z === x + y || (CONTRACTIONS[z] && CONTRACTIONS[z][0] === x && CONTRACTIONS[z][1] === y); }
+
+  // 2) Words that sound the same. HOMOPHONE_GROUPS are true homophones (either direction). HEARD_AS lists a verse word and the other
+  //    words a recogniser reliably produces for it (verse word -> heard words); these are only accepted in that direction.
+  //    Deliberately NOT included: on/in and from/for (distinct words that differ in meaning; a real slip, e.g. Galatians 6:14 "for"
+  //    where the verse says "from"), a/the, and/an, is/his, of/a, and anything that changes tense or number (sin/sinned).
+  var HOMOPHONE_GROUPS = [
+    ['their', 'there', 'theyre'], ['to', 'too', 'two'], ['no', 'know'], ['new', 'knew'], ['one', 'won'], ['son', 'sun'], ['see', 'sea'],
+    ['hear', 'here'], ['right', 'write', 'rite'], ['would', 'wood'], ['whole', 'hole'], ['holy', 'wholly'], ['peace', 'piece'],
+    ['pray', 'prey'], ['rain', 'reign'], ['meet', 'meat'], ['heal', 'heel'], ['weak', 'week'], ['wait', 'weight'], ['made', 'maid'],
+    ['way', 'weigh'], ['blessed', 'blest'], ['your', 'youre'], ['i', 'eye'], ['heard', 'herd'], ['forth', 'fourth'], ['lo', 'low'],
+    ['by', 'buy', 'bye'], ['be', 'bee'], ['great', 'grate'], ['sight', 'site'], ['soul', 'sole']
+  ];
+  var HEARD_AS = {
+    utter: ['other'], are: ['or'], prophets: ['profits'], prophet: ['profit']
+  };
+  var HOMO = {};
+  function addHomo(t, h) { (HOMO[t] = HOMO[t] || {})[h] = true; }
+  HOMOPHONE_GROUPS.forEach(function (g) { g.forEach(function (a) { g.forEach(function (b) { if (a !== b) addHomo(a, b); }); }); });
+  Object.keys(HEARD_AS).forEach(function (t) { HEARD_AS[t].forEach(function (h) { addHomo(t, h); }); });
+  /** true when heard word h counts as target word t because they sound the same (identical words are handled by the caller) */
+  function soundsAlike(h, t) { return !!(HOMO[t] && HOMO[t][h]); }
+
+  /** Rewrites the heard tokens against the verse tokens: merges/splits compounds. Returns [{tok, raw, compound}] */
+  function alignHeard(A, B) {
+    var inB = {}, out = [], i, k;
+    B.forEach(function (t) { inB[t] = true; });
+    var verseWords = Object.keys(inB);
+    for (i = 0; i < A.length; i++) {
+      var a = A[i], nxt = A[i + 1], done = false;
+      if (nxt != null && !(inB[a] && inB[nxt])) {
+        // two heard words that join into one verse word ("there" + "for" -> "therefore")
+        for (k = 0; k < verseWords.length; k++) {
+          if (isJoin(a, nxt, verseWords[k])) { out.push({ tok: verseWords[k], raw: a + ' ' + nxt, compound: true }); i++; done = true; break; }
+        }
+      }
+      if (!done && !inB[a]) {
+        // one heard word that is two adjacent verse words ("into" for "in to", "im" for "I am")
+        for (k = 0; k + 1 < B.length; k++) {
+          if (isJoin(B[k], B[k + 1], a)) { out.push({ tok: B[k], raw: a, compound: true }, { tok: B[k + 1], raw: a, compound: true, part: true }); done = true; break; }
+        }
+      }
+      if (!done) out.push({ tok: a, raw: a });
+    }
+    return out;
+  }
+
   /**
    * Strict word-level diff via Levenshtein alignment (sub/ins/del cost 1).
    * Returns ops in target order with extras interleaved:
-   *  {type:'match'|'sub'|'missed'|'extra', target, heard, id}
+   *  {type:'match'|'accepted'|'sub'|'missed'|'extra', target, heard, id}
    *   match  — word said correctly
+   *   accepted — a sound-alike or differently-split word counted as correct (kind: 'soundalike'|'compound'; heard holds what was heard)
    *   sub    — a different word was said in place of `target`
    *   missed — `target` word was not said
    *   extra  — `heard` word was said that is not in the verse
    */
   function diffWords(transcript, target) {
-    var A = normalize(transcript, { dropFillers: true });  // heard
+    var A0 = normalize(transcript, { dropFillers: true });  // heard
     var U = targetUnits(target);                            // target units
     var B = U.map(function (u) { return u.tok; });
+    var AO = alignHeard(A0, B), A = AO.map(function (x) { return x.tok; });
     var n = A.length, m = B.length, i, j;
+    function same(a, b) { return a === b || soundsAlike(a, b); }
     var D = [];
     for (i = 0; i <= n; i++) { D.push(new Array(m + 1)); D[i][0] = i; }
     for (j = 0; j <= m; j++) D[0][j] = j;
     for (i = 1; i <= n; i++) {
       for (j = 1; j <= m; j++) {
         D[i][j] = Math.min(
-          D[i - 1][j - 1] + (A[i - 1] === B[j - 1] ? 0 : 1),
+          D[i - 1][j - 1] + (same(A[i - 1], B[j - 1]) ? 0 : 1),
           D[i - 1][j] + 1,   // extra heard word
           D[i][j - 1] + 1    // missed target word
         );
@@ -1339,9 +1413,12 @@ body.in-session #view { padding: 0; }
     var ops = [];
     i = n; j = m;
     while (i > 0 || j > 0) {
-      if (i > 0 && j > 0 && D[i][j] === D[i - 1][j - 1] + (A[i - 1] === B[j - 1] ? 0 : 1)) {
-        var same = A[i - 1] === B[j - 1];
-        ops.push({ type: same ? 'match' : 'sub', target: U[j - 1].display, heard: A[i - 1] });
+      if (i > 0 && j > 0 && D[i][j] === D[i - 1][j - 1] + (same(A[i - 1], B[j - 1]) ? 0 : 1)) {
+        var ao = AO[i - 1], isSame = A[i - 1] === B[j - 1], t = U[j - 1].display;
+        if (ao.compound) ops.push({ type: 'accepted', kind: 'compound', target: t, heard: ao.raw });
+        else if (isSame) ops.push({ type: 'match', target: t, heard: A[i - 1] });
+        else if (soundsAlike(A[i - 1], B[j - 1])) ops.push({ type: 'accepted', kind: 'soundalike', target: t, heard: A[i - 1] });
+        else ops.push({ type: 'sub', target: t, heard: A[i - 1] });
         i--; j--;
       } else if (j > 0 && D[i][j] === D[i][j - 1] + 1) {
         ops.push({ type: 'missed', target: U[j - 1].display, heard: null });
@@ -1353,16 +1430,37 @@ body.in-session #view { padding: 0; }
     }
     ops.reverse();
     ops.forEach(function (o, k) { o.id = k; });
-    return { ops: ops, distance: D[n][m], heardWords: n, targetWords: m, summary: summarize(ops, []) };
+    return { ops: ops, distance: D[n][m], heardWords: A0.length, targetWords: m, summary: summarize(ops, []) };
+  }
+
+  /**
+   * Translation notes. entry = {ESV:[words only ESV uses for this verse], NIV:[...]} (see translation-notes.js).
+   * For each missed/swapped/extra word whose heard form belongs to the OTHER translation of this verse, returns
+   * {id, word, translation}. It is only a note: the word is still a miss.
+   */
+  function translationNotes(ops, entry, cardTranslation) {
+    if (!entry || (cardTranslation !== 'ESV' && cardTranslation !== 'NIV')) return [];
+    var other = cardTranslation === 'ESV' ? 'NIV' : 'ESV', set = {}, out = [];
+    (entry[other] || []).forEach(function (w) { set[w] = true; });
+    var own = {}; (entry[cardTranslation] || []).forEach(function (w) { own[w] = true; });
+    ops.forEach(function (o) {
+      if ((o.type !== 'sub' && o.type !== 'extra') || !o.heard) return;
+      var h = o.heard, forms = [h, h.replace(/s$/, ''), h.replace(/es$/, ''), h.replace(/ed$/, ''), h.replace(/d$/, ''), h.replace(/ing$/, '')];
+      for (var i = 0; i < forms.length; i++) {
+        if (forms[i].length > 2 && set[forms[i]] && !own[forms[i]]) { out.push({ id: o.id, word: h, translation: other }); return; }
+      }
+    });
+    return out;
   }
 
   /** Count errors given a list/Set of overridden op ids ("recognizer error" taps). */
   function summarize(ops, overridden) {
     var ov = {};
     (overridden || []).forEach ? (overridden.forEach(function (x) { ov[x] = true; })) : null;
-    var s = { errors: 0, overridden: 0, missed: 0, extra: 0, sub: 0, pass: true, flagged: 0 };
+    var s = { errors: 0, overridden: 0, missed: 0, extra: 0, sub: 0, pass: true, flagged: 0, accepted: 0 };
     ops.forEach(function (o) {
       if (o.type === 'match') return;
+      if (o.type === 'accepted') { s.accepted++; return; }   // sound-alike or compound: counts as correct, still shown
       s.flagged++;
       if (ov[o.id]) { s.overridden++; return; }
       s.errors++; s[o.type]++;
@@ -1406,7 +1504,7 @@ body.in-session #view { padding: 0; }
   return {
     normalize: normalize, normalizeWord: normalizeWord, numberToWords: numberToWords,
     lcsLength: lcsLength, gradeLoose: gradeLoose, diffWords: diffWords,
-    summarize: summarize, gradeStrict: gradeStrict, isNoise: isNoise,
+    summarize: summarize, gradeStrict: gradeStrict, translationNotes: translationNotes, soundsAlike: soundsAlike, isNoise: isNoise,
     firstLetterHint: firstLetterHint, cleanPastedText: cleanPastedText
   };
 });
@@ -3460,6 +3558,12 @@ window.LIBRARY_VERSES = [
 
 </script>
 <script>
+/* Words one translation uses and the other does not, per library verse (ESV vs NIV). Word lists only, no verse text.
+   Generated by build-translation-notes.js; used to say "That's the NIV wording" when a miss matches the other translation. */
+window.TRANSLATION_NOTES = {"2 Corinthians 5:14":{"NIV":["christs","compels","convinced"],"ESV":["christ","concluded","controls"]},"2 Corinthians 5:15":{"NIV":["again","should"],"ESV":["might","sake"]},"1 Corinthians 10:13":{"NIV":["bear","can","except","mankind"],"ESV":["ability","able","escape","man","may"]},"Proverbs 25:28":{"NIV":["lacks","person","through","whose"],"ESV":["left","man","without"]},"2 Timothy 2:22":{"ESV":["passions","youthful"],"NIV":["desires","evil","youth"]},"Proverbs 5:21":{"ESV":["before","eyes","mans","ponders"],"NIV":["examines","full","view"]},"Proverbs 1:7":{"ESV":[],"NIV":[]},"Romans 3:23":{"ESV":[],"NIV":[]},"Romans 5:8":{"ESV":["shows"],"NIV":["demonstrates","own"]},"Colossians 3:5":{"ESV":["covetousness","desire","passion"],"NIV":["belongs","desires","greed","lust","nature","whatever"]},"1 Timothy 1:17":{"ESV":["ages","forever"],"NIV":["eternal","now"]},"Galatians 6:14":{"ESV":["far"],"NIV":["may","never","through"]},"Proverbs 16:3":{"ESV":["established","work"],"NIV":["establish","whatever"]},"Ephesians 2:8":{"ESV":["doing","own"],"NIV":["yourselves"]},"Matthew 28:19":{"ESV":[],"NIV":[]},"Matthew 28:20":{"ESV":["behold","observe"],"NIV":["everything","obey","surely","very"]},"Matthew 5:11":{"ESV":["account","others","revile","utter"],"NIV":["because","insult","people","say"]},"Matthew 5:12":{"ESV":[],"NIV":["because","same","way"]},"Galatians 2:20":{"ESV":["flesh"],"NIV":["body"]},"Romans 10:9":{"ESV":["because","confess"],"NIV":["declare"]},"1 Corinthians 10:31":{"ESV":[],"NIV":[]},"Titus 2:11":{"ESV":["bringing"],"NIV":["offers"]},"Titus 2:12":{"ESV":["renounce","training"],"NIV":["say","teaches"]},"Titus 2:13":{"ESV":["waiting"],"NIV":["wait","while"]},"Titus 2:14":{"ESV":["lawlessness","possession","works","zealous"],"NIV":["eager","very","wickedness"]},"2 Corinthians 10:5":{"ESV":["destroy","lofty","obey","opinion","raised"],"NIV":["demolish","itself","make","obedient","pretension","sets"]},"Philemon 6":{"ESV":["become","full","knowledge","sharing"],"NIV":["deepening","partnership","share","understanding"]},"John 8:31":{"ESV":["abide","truly","word"],"NIV":["children","dispute","hold","opponents","over","really","teaching","whose"]},"John 8:32":{"ESV":[],"NIV":[]},"Isaiah 41:10":{"ESV":[],"NIV":[]},"Psalm 46:5":{"ESV":["dawns","midst","morning","moved"],"NIV":["break","day","fall","within"]},"Acts 20:24":{"ESV":["account","any","course","god","gospel","may","ministry","myself","precious","received","testify","value"],"NIV":["aim","complete","consider","given","gods","good","however","news","nothing","race","task","testifying","worth"]},"Job 40:2":{"ESV":["argues","contend","faultfinder"],"NIV":["accuses","contends","correct","one"]},"1 John 4:4":{"ESV":["little"],"NIV":["because","dear","one"]},"John 1:10":{"ESV":["know","yet"],"NIV":["recognize","though"]},"John 1:11":{"ESV":["people"],"NIV":[]},"John 1:12":{"ESV":[],"NIV":["yet"]},"John 1:13":{"ESV":["blood","flesh","man"],"NIV":["children","decision","descent","human","husbands","natural"]},"Romans 6:23":{"ESV":["free"],"NIV":[]},"Ephesians 2:9":{"ESV":["may","result"],"NIV":["can"]},"1 Corinthians 10:24":{"ESV":["let","neighbor"],"NIV":["others","should"]},"1 Corinthians 16:13":{"ESV":["act","like","men","watchful"],"NIV":["courageous","guard"]},"Matthew 22:37":{"ESV":["said"],"NIV":["jesus","replied"]},"Matthew 22:38":{"ESV":["great"],"NIV":["greatest"]},"Matthew 22:39":{"ESV":[],"NIV":[]},"Matthew 22:40":{"ESV":["depend"],"NIV":["hang"]},"Psalm 67:1":{"ESV":["selah","upon"],"NIV":["director","instruments","music","psalm","seven","sixty","song","stringed"]},"Psalm 67:2":{"ESV":["power","saving","way"],"NIV":["salvation","ways"]},"Psalm 67:3":{"ESV":["let"],"NIV":["may"]},"Psalm 67:4":{"ESV":["judge","let","selah","upon"],"NIV":["may","rule"]},"Psalm 67:5":{"ESV":["let"],"NIV":["may"]},"Romans 3:28":{"ESV":["hold","one"],"NIV":["maintain","person"]},"Psalm 67:6":{"ESV":["bless","earth","increase","yielded"],"NIV":["blesses","harvest","land","yields"]},"Psalm 67:7":{"ESV":["let"],"NIV":["may","still"]},"Romans 10:10":{"ESV":["believes","confesses","one"],"NIV":["believe","faith","profess"]},"Philippians 3:12":{"ESV":["because","made","make","own","perfect"],"NIV":["arrived","goal","hold","take","took"]},"Philippians 3:13":{"ESV":["forward","lies","made","own"],"NIV":["hold","myself","sisters","taken","toward","yet"]},"Philippians 3:14":{"ESV":["call","upward"],"NIV":["called","heavenward","win"]},"Psalm 49:6":{"ESV":["abundance"],"NIV":["great"]},"1 John 3:1":{"ESV":["given","kind","why"],"NIV":["great","lavished"]},"Genesis 1:27":{"ESV":["man"],"NIV":["mankind"]},"Philippians 1:21":{"ESV":[],"NIV":[]},"Proverbs 29:11":{"ESV":["back","fool","gives","holds","man","quietly","spirit"],"NIV":["bring","calm","end","fools","give","rage"]},"Habakkuk 2:14":{"ESV":[],"NIV":[]},"Proverbs 15:2":{"ESV":["commends","fools","mouths","pour"],"NIV":["adorns","fool","gushes","mouth"]},"2 Corinthians 4:16":{"ESV":["inner","outer","self"],"NIV":["inwardly","outwardly","therefore","yet"]},"Colossians 3:16":{"ESV":["admonishing","spiritual","teaching","thankfulness","word"],"NIV":["admonish","among","gratitude","message","spirit","teach","through"]},"Hebrews 10:31":{"ESV":["fearful"],"NIV":["dreadful"]},"Hebrews 12:1":{"ESV":["also","aside","before","clings","closely","endurance","every","lay","set","weight"],"NIV":["easily","entangles","everything","hinders","marked","off","perseverance","such","throw"]},"Hebrews 12:2":{"ESV":["despising","founder","looking","seated"],"NIV":["down","eyes","fixing","pioneer","sat","scorning"]},"Hebrews 2:18":{"ESV":[],"NIV":[]},"Philippians 2:3":{"ESV":["count","more","significant"],"NIV":["above","rather","vain","value"]},"Isaiah 40:8":{"ESV":["fades","flower","stand"],"NIV":["endures","fall","flowers"]},"Titus 2:15":{"ESV":["declare","disregard","exhort","one"],"NIV":["anyone","despise","encourage","should","teach"]},"Matthew 24:14":{"ESV":["proclaimed","throughout"],"NIV":["preached"]},"Titus 3:1":{"ESV":["every","submissive","work"],"NIV":["order","people","saved","subject","whatever"]},"Titus 3:2":{"ESV":["avoid","courtesy","evil","people","perfect","quarreling","show","speak"],"NIV":["always","considerate","everyone","peaceable","slander"]},"Titus 3:3":{"ESV":["astray","days","led","once","others","ourselves","passing","slaves","various"],"NIV":["being","deceived","enslaved","kinds","lived","time","too"]},"Titus 3:4":{"ESV":["goodness","loving"],"NIV":["love"]},"Proverbs 28:4":{"ESV":["against","keep","law","strive"],"NIV":["heed","instruction","resist"]},"Titus 3:5":{"ESV":["according","own","regeneration","righteousness","works"],"NIV":["rebirth","righteous","things","through"]},"Titus 3:6":{"ESV":["richly"],"NIV":["generously"]},"Titus 3:7":{"ESV":["according","being"],"NIV":["having"]},"Luke 8:11":{"ESV":["now"],"NIV":["meaning"]},"Romans 12:12":{"ESV":["constant","rejoice","tribulation"],"NIV":["affliction","faithful","joyful"]},"Galatians 5:22":{"ESV":["patience"],"NIV":["forbearance"]},"Galatians 5:23":{"ESV":[],"NIV":[]},"Romans 1:16":{"ESV":["also","greek"],"NIV":["because","brings","gentile"]},"Galatians 5:1":{"ESV":["submit","therefore"],"NIV":["burdened","let","yourselves"]},"Galatians 5:13":{"ESV":["only","opportunity","through"],"NIV":["free","humbly","indulge","life","rather","sisters","spirit"]},"John 15:13":{"ESV":["someone"],"NIV":["ones"]},"Exodus 2:24":{"ESV":[],"NIV":[]},"Exodus 2:25":{"ESV":["israel","knew","people","saw"],"NIV":["about","concerned","israelites","looked"]},"Genesis 12:1":{"ESV":["house","kindred","now"],"NIV":["call","household","people"]},"Genesis 12:2":{"ESV":[],"NIV":[]},"Genesis 12:3":{"ESV":["dishonors","families"],"NIV":["curses","peoples","through","whoever"]},"Acts 13:51":{"ESV":["against"],"NIV":["warning"]},"Mark 10:42":{"ESV":["considered","great","ones"],"NIV":["high","officials","regarded","together"]},"Mark 10:43":{"ESV":["would"],"NIV":["become","instead","wants"]},"Mark 10:44":{"ESV":["among","would"],"NIV":["wants"]},"Mark 10:45":{"ESV":["came"],"NIV":["come"]},"Romans 4:3":{"ESV":["counted"],"NIV":["credited"]},"Hebrews 4:14":{"ESV":["confession","fast","heavens","passed","through"],"NIV":["ascended","faith","firmly","heaven","profess","therefore"]},"Isaiah 49:6":{"ESV":["end","nations","preserved","raise","should"],"NIV":["also","ends","gentiles","kept","restore","small"]},"Proverbs 21:30":{"ESV":["avail","counsel","understanding"],"NIV":["insight","plan","succeed"]},"Ephesians 4:29":{"ESV":["corrupting","fits","give","good","grace","hear","occasion","such"],"NIV":["according","any","benefit","helpful","listen","needs","others","unwholesome"]},"Psalm 2:11":{"ESV":["rejoice"],"NIV":["celebrate","rule"]},"2 Corinthians 3:5":{"ESV":["coming","sufficiency","sufficient"],"NIV":["comes","competence","competent"]},"Colossians 3:1":{"ESV":["seek"],"NIV":["alive","hearts","living","made","set","since"]},"Colossians 3:2":{"ESV":["earth"],"NIV":["earthly"]},"Colossians 3:3":{"ESV":[],"NIV":["now"]},"Colossians 3:4":{"ESV":[],"NIV":[]},"Colossians 3:6":{"ESV":["account"],"NIV":["because"]},"Colossians 3:7":{"ESV":["living","too","walked"],"NIV":["life","lived","used","walk","ways"]},"Colossians 3:8":{"ESV":["away","mouth","obscene","put","talk","wrath"],"NIV":["also","filthy","language","lips","rage","rid","such","things","yourselves"]},"Colossians 3:9":{"ESV":["another","one","put","seeing"],"NIV":["each","other","since","taken"]},"Colossians 3:10":{"ESV":["after"],"NIV":[]},"Colossians 3:11":{"ESV":["greek"],"NIV":["gentile"]},"Colossians 3:12":{"ESV":["beloved","compassionate","hearts","meekness","ones","put"],"NIV":["clothe","compassion","dearly","gentleness","loved","people","therefore","yourselves"]},"Colossians 3:13":{"ESV":["also","bearing","complaint","forgiven","forgiving","must"],"NIV":["any","bear","forgave","grievance","someone"]},"Colossians 3:14":{"ESV":["above","everything","harmony"],"NIV":["over","unity","virtues"]},"Colossians 3:15":{"ESV":["indeed"],"NIV":["members","since"]},"Colossians 3:17":{"ESV":["everything"],"NIV":["whether"]},"Colossians 3:18":{"ESV":[],"NIV":["christian","households","instructions","yourselves"]},"Colossians 3:19":{"ESV":[],"NIV":[]},"Colossians 3:20":{"ESV":[],"NIV":[]},"Colossians 3:21":{"ESV":["lest","provoke"],"NIV":["embitter"]},"Colossians 3:22":{"ESV":["bondservants","fearing","people","pleasers","service","way"],"NIV":["curry","favor","only","reverence","slaves"]},"Colossians 3:23":{"ESV":["heartily","men"],"NIV":["heart","human","masters","working"]},"Colossians 3:24":{"ESV":["knowing"],"NIV":["know","since"]},"Colossians 3:25":{"ESV":["back","done","paid","partiality","wrongdoer"],"NIV":["anyone","favoritism","repaid","wrongs"]},"Philippians 3:8":{"ESV":["count","indeed","order","rubbish","suffered"],"NIV":["consider","garbage","lost","more","whose"]},"Hebrews 1:1":{"ESV":["ago","fathers","long"],"NIV":["ancestors","final","gods","past","son","through","various","word"]},"Hebrews 1:2":{"ESV":["created","world"],"NIV":["made","universe"]},"Hebrews 1:3":{"ESV":["god","high","imprint","making","nature","power","universe","upholds"],"NIV":["being","gods","heaven","powerful","provided","representation","son","sustaining","things"]},"Philippians 2:4":{"ESV":["also","let","look","only"],"NIV":["looking"]},"Philippians 2:5":{"ESV":["among","mind","yours","yourselves"],"NIV":["another","mindset","one","relationships","same"]},"Philippians 2:6":{"ESV":["count","form","grasped","thing","though"],"NIV":["advantage","being","consider","nature","own","something","used","very"]},"Philippians 2:7":{"ESV":["born","emptied","form","men"],"NIV":["human","made","nature","nothing","rather","very"]},"Philippians 2:8":{"ESV":["form","human","point"],"NIV":["appearance","man"]},"Philippians 2:9":{"ESV":["bestowed","highly"],"NIV":["gave","highest","place"]},"Philippians 2:10":{"ESV":[],"NIV":[]},"John 8:34":{"ESV":["answered","practices","say"],"NIV":["replied","sins","tell","very"]},"Proverbs 11:4":{"ESV":["profit","riches"],"NIV":["wealth","worthless"]},"Proverbs 12:24":{"ESV":["hand","put","slothful","while"],"NIV":["ends","hands","laziness"]},"Proverbs 21:21":{"ESV":["find","kindness"],"NIV":["finds","love","prosperity"]},"Proverbs 24:17":{"ESV":["glad","stumbles"],"NIV":["eight","gloat","saying","stumble","twenty"]},"Proverbs 27:12":{"ESV":["hides","himself","sees","suffer"],"NIV":["going","keep","pay","penalty","refuge","see","take"]},"Proverbs 29:1":{"ESV":["beyond","broken","healing","neck","often","reproved","stiffens","yet"],"NIV":["after","destroyed","many","necked","rebukes","remains","remedy","stiff","whoever","without"]},"Genesis 1:31":{"ESV":["behold","everything"],"NIV":[]},"Genesis 1:28":{"ESV":["dominion","heavens","multiply","thing"],"NIV":["creature","ground","increase","number","rule","sky"]},"Genesis 3:6":{"ESV":["delight","desired","eyes","make","one","wise"],"NIV":["desirable","eye","gaining","pleasing","wisdom"]},"Psalm 119:11":{"ESV":["stored"],"NIV":["hidden"]},"Genesis 3:7":{"ESV":["knew","loincloths"],"NIV":["coverings","realized"]},"Genesis 3:15":{"ESV":["bruise"],"NIV":["crush","hers","strike"]},"Genesis 49:10":{"ESV":["comes","peoples","tribute"],"NIV":["belongs","come","nations"]},"Exodus 12:23":{"ESV":["allow","door","doorposts","lintel","sees","two"],"NIV":["doorframe","doorway","down","goes","land","permit","see","sides","top"]},"2 Samuel 7:12":{"ESV":["after","body","come","down","fathers","fulfilled","lie"],"NIV":["ancestors","blood","flesh","over","own","rest","succeed"]},"Isaiah 53:6":{"ESV":["every","one"],"NIV":["each"]},"Ezekiel 37:3":{"ESV":["answered","god"],"NIV":["alone","asked","sovereign"]},"Ezekiel 37:4":{"ESV":["over"],"NIV":[]},"Ezekiel 37:5":{"ESV":["behold","cause","god","live","thus"],"NIV":["come","life","make","sovereign"]},"Isaiah 65:17":{"ESV":["behold"],"NIV":["see"]},"Mark 1:14":{"ESV":["arrested","came","gospel","now"],"NIV":["announces","good","news","prison","put","went"]},"Mark 1:15":{"ESV":["fulfilled","gospel","hand","saying"],"NIV":["come","good","near","news","said"]},"John 19:30":{"ESV":["sour","wine"],"NIV":["drink"]},"Romans 1:3":{"ESV":["according","concerning","descended","flesh"],"NIV":["descendant","earthly","life","regarding"]},"Romans 1:4":{"ESV":["according","declared"],"NIV":["appointed","through"]},"Romans 3:21":{"ESV":["although","bear","manifested","witness"],"NIV":["faith","known","made","testify","through"]},"Romans 3:22":{"ESV":["distinction","god"],"NIV":["between","difference","gentile","given","jew"]},"Romans 3:24":{"ESV":["gift"],"NIV":["came","freely"]},"Romans 3:25":{"ESV":["divine","former","forward","gods","over","passed","propitiation","put","show"],"NIV":["atonement","beforehand","christ","committed","demonstrate","left","presented","sacrifice","shedding","through","unpunished"]},"Romans 3:26":{"ESV":["justifier","might","show"],"NIV":["demonstrate","justifies"]},"Revelation 21:1":{"ESV":["more"],"NIV":["any","longer"]},"Revelation 21:2":{"ESV":["adorned"],"NIV":["beautifully","dressed"]},"Revelation 21:3":{"ESV":["behold","man"],"NIV":["among","gods","look","now"]},"Revelation 21:4":{"ESV":["anymore","former","neither"],"NIV":["old","order"]},"1 Timothy 2:5":{"ESV":["men"],"NIV":["mankind"]},"1 Timothy 2:6":{"ESV":["given","testimony"],"NIV":["now","people","witnessed"]},"Proverbs 27:23":{"ESV":["well"],"NIV":["careful","sure"]},"Proverbs 27:24":{"ESV":["last"],"NIV":["secure"]},"Hebrews 4:12":{"ESV":["discerning","division","intentions","living","piercing","two"],"NIV":["alive","attitudes","dividing","double","even","judges","penetrates"]},"Hebrews 4:13":{"ESV":["creature","exposed","naked"],"NIV":["bare","before","creation","everything","gods","laid","nothing","uncovered"]},"Matthew 6:6":{"ESV":["shut"],"NIV":["close","done","unseen"]},"Matthew 6:7":{"ESV":["empty","gentiles","heap","phrases"],"NIV":["babbling","because","keep","like","pagans"]},"2 Corinthians 5:11":{"ESV":["knowing","known","therefore"],"NIV":["know","ministry","plain","reconciliation","since","try"]},"2 Corinthians 5:12":{"ESV":["able","about","appearance","boast","cause","commending","may","outward"],"NIV":["can","commend","opportunity","pride","rather","seen","take","trying"]},"2 Corinthians 5:13":{"ESV":["beside","ourselves"],"NIV":["say","some"]},"2 Corinthians 5:16":{"ESV":["according","even","flesh","therefore","thus"],"NIV":["point","view","way","worldly"]},"2 Corinthians 5:17":{"ESV":["away","behold","passed"],"NIV":["gone","here"]},"2 Corinthians 5:18":{"ESV":[],"NIV":[]},"2 Corinthians 5:19":{"ESV":["entrusting","trespasses"],"NIV":["committed","peoples","sins"]},"2 Corinthians 5:20":{"ESV":["christ"],"NIV":["christs","though"]},"2 Corinthians 5:21":{"ESV":["knew","sake"],"NIV":[]},"2 Kings 6:1":{"ESV":["charge","dwell","now","see","sons","under"],"NIV":["axhead","company","floats","look","meet"]}};
+
+</script>
+<script>
 /* store.js — localStorage persistence (falls back to memory if storage is blocked).
    Real-mode cards/log and demo-mode cards/log are stored separately so testing never overwrites real progress. */
 (function (root) {
@@ -3484,6 +3588,8 @@ window.LIBRARY_VERSES = [
     silenceMs: 1500, lang: 'en-US',
     engine: 'webspeech',                           // 'webspeech' | 'whisper'
     whisperModel: 'Xenova/whisper-tiny.en',
+    strictAsr: 'whisper',                          // Review/Endless grading: 'whisper' | 'either' | 'webspeech'
+    strictModel: 'Xenova/whisper-base.en',         // model used to re-read the attempt clip
     correctRepeats: 3, blockMode: 'stay',          // 'stay' on a card until its day is done | 'cycle'
     autoAdvanceMs: 1800, autoListen: true,
     dayOffset: 0, demoDayOffset: 0,
@@ -3954,7 +4060,8 @@ window.LIBRARY_VERSES = [
           closeStream();
           if (!chunks.length) { res(null); return; }
           var blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' }), clip = { blob: blob, mime: blob.type, ms: tStop - t0 - (h.startOffsetMs || 0), startOffsetMs: h.startOffsetMs, peakRms: null };
-          withTimeout(toMono16k(blob).then(peakRms), 3000).then(function (p) { clip.peakRms = p; res(clip); }, function () { res(clip); });
+          // The decoded 16 kHz audio rides along (as _audio, never stored) so Whisper does not have to decode the clip a second time.
+          withTimeout(toMono16k(blob).then(function (a) { clip._audio = a; return peakRms(a); }), 3000).then(function (p) { clip.peakRms = p; res(clip); }, function () { res(clip); });
         }
         try { if (rec.state === 'inactive') { fin(); return; } rec.onstop = fin; rec.stop(); } catch (e) { fin(); }
       }), 6000).catch(function () { return null; });
@@ -3974,9 +4081,10 @@ window.LIBRARY_VERSES = [
       try { rec.abort(); } catch (e) {}
       var final = text.replace(/\s+/g, ' ').trim(), clipP = clipH ? clipH.stop() : null;
       if (clipP && !final) {
-        // Nothing recognised although the recorder was running: if the clip holds speech-level audio the recorder may be
-        // starving the recogniser (a known iOS risk), so tell the app to stop recording for the session.
-        clipP.then(function (c) { if (c && c.peakRms > CONFLICT_RMS && c.ms > 3000 && o.onClipFailure) o.onClipFailure('recogniser returned nothing while the clip held speech-level audio (possible mic conflict)'); });
+        // Nothing recognised although the clip holds speech-level audio. That alone is NOT proof the recorder starved the recogniser:
+        // a recogniser stall after filler speech looks identical. Report it as a suspect; the app only turns clips off after several
+        // in a row. Real recorder / audio-capture errors are reported through onClipFailure, which disables immediately.
+        clipP.then(function (c) { if (c && c.peakRms > CONFLICT_RMS && c.ms > 3000 && o.onClipSuspect) o.onClipSuspect('recogniser returned nothing while the clip held speech-level audio'); });
       }
       o.onDone(final, reason, { engine: 'webspeech', reason: reason, listenMs: Date.now() - t0, firstResultMs: firstResultMs, interims: interims, alternatives: alts, confidence: conf,
         clip: clipP, clipStatus: !o.recordClip ? 'off' : !clipH ? 'off' : clipH.failed ? 'failed: ' + clipH.failed : clipH.started ? 'recorded' : 'not-started' });
@@ -4030,12 +4138,12 @@ window.LIBRARY_VERSES = [
   }
 
   // ---------------- Whisper (optional) ----------------
-  var whisperPipe = null, whisperModelName = null, whisperLoading = null;
+  var whisperPipe = null, whisperPipeModel = null, whisperModelName = null, whisperLoading = null;
   var persistent = { stream: null };
   var TRANSFORMERS_URL = 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
 
   function loadWhisper(model, onProgress) {
-    if (whisperPipe && whisperModelName === model) return Promise.resolve(whisperPipe);
+    if (whisperPipe && whisperPipeModel === model) return Promise.resolve(whisperPipe);
     if (whisperLoading && whisperModelName === model) return whisperLoading;
     whisperModelName = model;
     whisperLoading = import(TRANSFORMERS_URL).then(function (tf) {
@@ -4043,9 +4151,22 @@ window.LIBRARY_VERSES = [
       return tf.pipeline('automatic-speech-recognition', model, {
         progress_callback: function (p) { onProgress && onProgress(p); }
       });
-    }).then(function (p) { whisperPipe = p; return p; }).catch(function (e) { whisperLoading = null; whisperModelName = null; throw e; });
+    }).then(function (p) { whisperPipe = p; whisperPipeModel = model; return p; }).catch(function (e) { whisperLoading = null; whisperModelName = null; throw e; });
     return whisperLoading;
   }
+
+  /** Transcribe a finished clip ({blob, _audio?}) with the already-loaded model. Resolves {text, ms} or {error}; never rejects, never hangs. */
+  function transcribeClip(model, clip, timeoutMs) {
+    var t0 = Date.now();
+    if (!clip || !clip.blob) return Promise.resolve({ error: 'no clip' });
+    var work = loadWhisper(model).then(function (pipe) {
+      var audioP = clip._audio ? Promise.resolve(clip._audio) : toMono16k(clip.blob);
+      return audioP.then(function (a) { return pipe(a, { chunk_length_s: 30, stride_length_s: 5 }); });
+    }).then(function (r) { return { text: ((r && r.text) || '').trim(), ms: Date.now() - t0 }; },
+      function (e) { return { error: 'whisper failed: ' + (e && e.message || e) }; });
+    return Promise.race([work, new Promise(function (r) { setTimeout(function () { r({ error: 'whisper timed out after ' + Math.round((timeoutMs || 20000) / 1000) + ' s' }); }, timeoutMs || 20000); })]);
+  }
+  function whisperReady(model) { return !!(whisperPipe && whisperPipeModel === model); }
 
   function getStream() {
     if (persistent.stream && persistent.stream.getTracks().some(function (t) { return t.readyState === 'live'; })) return Promise.resolve(persistent.stream);
@@ -4128,6 +4249,8 @@ window.LIBRARY_VERSES = [
     whisperSupported: !!(root.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia),
     listen: function (o) { return o.engine === 'whisper' ? whisper(o) : webSpeech(o); },
     preloadWhisper: loadWhisper,
+    whisperReady: whisperReady,
+    transcribeClip: transcribeClip,
     releaseStream: releaseStream
   };
 })(typeof self !== 'undefined' ? self : this);
@@ -4178,13 +4301,28 @@ window.LIBRARY_VERSES = [
   // ---------- debug log (on-device, IndexedDB) ----------
   // One record per recite attempt, written at the same moments the existing results log is. Recording never touches grading,
   // scheduling or the UI: every write is asynchronous, queued and failure-tolerant.
-  var APP_VERSION = 'sm-v17';
+  var APP_VERSION = 'sm-v18';
   var SESSION_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   var VOICE_RMS = 0.02;
-  var clipState = { off: false, reason: '' };   // set when a recorder failure turned clip capture off for this session
+  var clipState = { off: false, reason: '', suspects: 0 };   // off: a recorder failure turned clip capture off for this session
+  var CLIP_SUSPECT_LIMIT = 3;   // consecutive loud no-result listens before clips are paused (one is usually just a recogniser stall)
   var lastDebugId = null, lastDebugAt = 0;
+  // Whisper grading of strict attempts (Review, Endless, Practice, Correction) reuses the per-attempt recorder clip. Web Speech keeps
+  // giving the live words; Whisper only re-reads the finished clip. Any failure falls back to what Web Speech heard.
+  var whisperState = { phase: 'idle', pct: 0, fails: 0, failed: false, err: '' };
+  var WHISPER_TIMEOUT_MS = 25000, asrStub = null;
+  function hybridOn() { return settings.engine !== 'whisper' && settings.strictAsr !== 'webspeech' && (Speech.whisperSupported || !!asrStub) && !whisperState.failed; }
+  function keepClip() { return settings.saveClips !== false && DebugLog.supported(); }
   function clipWanted() {
-    return settings.saveClips !== false && DebugLog.supported() && (settings.engine === 'whisper' || !clipState.off);
+    return (keepClip() || hybridOn()) && (settings.engine === 'whisper' || !clipState.off);
+  }
+  /** Loud audio but nothing recognised. Only a run of these (no recognised attempt between) pauses clips: one is usually a recogniser stall. */
+  function noteClipSuspect(why) {
+    if (settings.engine === 'whisper' || clipState.off) return;
+    clipState.suspects++;
+    var note = 'loud audio but nothing recognised (' + clipState.suspects + ' of ' + CLIP_SUSPECT_LIMIT + ' in a row before clip capture is paused)';
+    if (lastDebugId && lastDebugAt >= (study.listenStartedAt || 0)) DebugLog.update(lastDebugId, function (rec) { rec.notes = (rec.notes || []).concat(note); });
+    if (clipState.suspects >= CLIP_SUSPECT_LIMIT) noteClipFailure(why + ', ' + CLIP_SUSPECT_LIMIT + ' times in a row (possible mic conflict)');
   }
   function noteClipFailure(why) {
     if (settings.engine === 'whisper' || clipState.off) return;
@@ -4198,7 +4336,8 @@ window.LIBRARY_VERSES = [
   function stageText(card) {
     try { var d = S.describe(card, today(), schedCfg()); return d.stage + ' (' + d.detail + ')'; } catch (e) { return card.phase || ''; }
   }
-  function sumOps(ops) { return ops.map(function (o) { return { id: o.id, type: o.type, target: o.target, heard: o.heard }; }); }
+  function sumOps(ops) { return ops.map(function (o) { var x = { id: o.id, type: o.type, target: o.target, heard: o.heard }; if (o.kind) x.kind = o.kind; return x; }); }
+  function stripAudio(c) { return c && c.blob ? { blob: c.blob, mime: c.mime, ms: c.ms, startOffsetMs: c.startOffsetMs, peakRms: c.peakRms } : c; }
   /** Starts the debug record for an attempt that was just heard/typed; returns its id (also stored on the results-log entry). */
   function openDebugRecord(card, kind, text, via, meta, extra) {
     var m = meta || {}, now = new Date(), typed = via === 'typed';
@@ -4220,7 +4359,8 @@ window.LIBRARY_VERSES = [
       if (thisAttempt) rec.clip.status = 'failed: ' + clipState.reason;
     }
     lastDebugId = rec.id; lastDebugAt = Date.now();
-    DebugLog.add(rec, typed ? null : m.clip);
+    if (m.asr) rec.asr = m.asr;
+    DebugLog.add(rec, typed || !keepClip() ? null : (m.clip ? Promise.resolve(m.clip).then(stripAudio) : m.clip));
     return rec.id;
   }
 
@@ -4351,6 +4491,7 @@ window.LIBRARY_VERSES = [
   var LISTEN_GAP_MS = 150;
   var REVIEW_PASS_HOLD_MS = 700;
   var FAIL_HOLD_MS = 3500;        // word-diff stays inline this long after a strict miss
+  var ACCEPTED_HOLD_MS = 1800;   // extra time to read an accepted sound-alike after a pass
   var BLOCK_FAIL_HOLD_MS = 1800;  // short reason stays inline this long after a New Verses miss
   var FLASH_MS = 650;             // orb shows the verdict this long after a New Verses rep
   var MARK_CAP = 48;              // newest marks kept in the session tally row
@@ -4510,6 +4651,73 @@ window.LIBRARY_VERSES = [
     }
   }
 
+  function attemptKind(card) {
+    return study.endless ? 'endless' : study.free ? 'practice' : study.correction ? 'correction' : card.phase === 'block' ? 'block' : 'review';
+  }
+  function wordCount(t) { return G.normalize(t, { dropFillers: true }).length; }
+  function setChecking(msg) {
+    study.modelMsg = msg || ''; study.checking = !!msg;
+    var n = document.getElementById('modelmsg'); if (n) n.textContent = study.modelMsg;
+    if (tab === 'study' && rvAttached() && currentCard()) updateRecite(currentCard());
+  }
+  /** Loads the grading model in the background (idle, after launch / when the setting changes). Never blocks an attempt. */
+  function preloadGradingModel(force) {
+    if (!hybridOn() || whisperState.phase === 'loading' || (asrStub || Speech.whisperReady(settings.strictModel))) { if (asrStub || Speech.whisperReady(settings.strictModel)) whisperState.phase = 'ready'; return; }
+    try { if (!force && navigator.connection && navigator.connection.saveData) { whisperState.phase = 'idle'; return; } } catch (e) {}
+    whisperState.phase = 'loading'; whisperState.err = '';
+    Speech.preloadWhisper(settings.strictModel, function (p) {
+      if (p && p.progress != null) whisperState.pct = Math.round(p.progress);
+      var n = document.getElementById('wgstat'); if (n) n.textContent = whisperStatusText();
+    }).then(function () { whisperState.phase = 'ready'; }, function (e) { whisperState.phase = 'failed'; whisperState.err = String(e && e.message || e); })
+      .then(function () { var n = document.getElementById('wgstat'); if (n) n.textContent = whisperStatusText(); });
+  }
+  function whisperStatusText() {
+    if (settings.strictAsr === 'webspeech') return 'Off: grading with browser speech only.';
+    if (whisperState.failed) return 'Paused this session after repeated Whisper failures (' + (whisperState.err || 'unknown') + '). Using browser speech.';
+    if (whisperState.phase === 'ready') return 'Whisper model ready.';
+    if (whisperState.phase === 'loading') return 'Downloading the Whisper model' + (whisperState.pct ? ': ' + whisperState.pct + '%' : '…') + ' Until it finishes, browser speech grades.';
+    if (whisperState.phase === 'failed') return 'Could not load the Whisper model (' + whisperState.err + '). Using browser speech. It needs internet the first time.';
+    return 'Not loaded yet. Browser speech grades until it is.';
+  }
+  /**
+   * Strict attempts: Web Speech already gave the live words and a clip was recorded alongside. Re-read the clip with Whisper and
+   * grade that. Policy 'whisper': Whisper's words. 'either': whichever of the two transcripts has fewer errors.
+   * Anything that goes wrong (model not ready, error, timeout, suspiciously short) grades what Web Speech heard, as before.
+   */
+  function hybridGrade(card, wsText, meta) {
+    var model = settings.strictModel, tok = study.asrTok = (study.asrTok || 0) + 1;
+    var asr = { policy: settings.strictAsr, model: model, webspeechText: wsText, whisperText: null, whisperMs: null, used: 'webspeech', why: '' };
+    function go(text, used) {
+      if (tok !== study.asrTok || study.mode !== 'listening' || study.sess || !currentCard() || currentCard().id !== card.id) { if (tok === study.asrTok) setChecking(''); return; }   // skipped meanwhile
+      asr.used = used; setChecking('');
+      meta.asr = asr;
+      if (used === 'whisper') { meta.engine = 'webspeech+whisper'; meta.transcribeMs = asr.whisperMs; }
+      gradeAttempt(text, used === 'whisper' ? 'webspeech+whisper' : 'webspeech', meta);
+    }
+    var ready = asrStub ? true : Speech.whisperReady(model);
+    if (!ready) { preloadGradingModel(); asr.why = 'Whisper model not ready (' + whisperState.phase + ')'; go(wsText, 'webspeech'); return; }
+    setChecking('Checking with Whisper…');
+    Promise.resolve(meta.clip).then(function (clip) {
+      if (!clip || !clip.blob) return { error: 'no clip' };
+      return asrStub ? Promise.resolve(asrStub(clip)).catch(function (e) { return { error: String(e && e.message || e) }; }) : Speech.transcribeClip(model, clip, WHISPER_TIMEOUT_MS);
+    }).then(function (r) {
+      r = r || { error: 'no result' };
+      if (r.error || !r.text) {
+        asr.why = r.error || 'Whisper returned no text';
+        if (r.error && r.error !== 'no clip' && ++whisperState.fails >= 3) { whisperState.failed = true; whisperState.err = r.error; }
+        return go(wsText, 'webspeech');
+      }
+      whisperState.fails = 0; asr.whisperText = r.text; asr.whisperMs = r.ms;
+      if (wordCount(r.text) < 0.5 * wordCount(wsText)) { asr.why = 'Whisper heard far fewer words than browser speech; used browser speech'; return go(wsText, 'webspeech'); }
+      if (settings.strictAsr === 'either') {
+        var ew = G.gradeStrict(r.text, card.text).summary.errors, es = G.gradeStrict(wsText, card.text).summary.errors;
+        asr.why = 'either: Whisper ' + ew + ' error(s), browser speech ' + es;
+        return go(es < ew ? wsText : r.text, es < ew ? 'webspeech' : 'whisper');
+      }
+      go(r.text, 'whisper');
+    });
+  }
+
   function canListen() { return settings.engine === 'whisper' ? Speech.whisperSupported : Speech.webSpeechSupported; }
 
   function startListening() {
@@ -4521,7 +4729,7 @@ window.LIBRARY_VERSES = [
     study.listenStartedAt = Date.now();
     study.sess = Speech.listen({
       engine: settings.engine, lang: settings.lang, silenceMs: settings.silenceMs, model: settings.whisperModel,
-      recordClip: clipWanted(), onClipFailure: noteClipFailure,
+      recordClip: clipWanted(), onClipFailure: noteClipFailure, onClipSuspect: noteClipSuspect,
       onInterim: function (t) { study.interim = t; var n = document.getElementById('interim'); if (n) n.textContent = t || '…'; },
       onState: function (s, p) {
         if (s === 'model') {
@@ -4543,6 +4751,9 @@ window.LIBRARY_VERSES = [
           return;
         }
         study.idleRetries = 0;
+        clipState.suspects = 0;   // a recognised attempt: the earlier quiet listens were stalls, not a mic conflict
+        var hc = currentCard();
+        if (hc && settings.engine !== 'whisper' && meta && meta.clip && hybridOn() && attemptKind(hc) !== 'block') { hybridGrade(hc, text, meta); return; }
         gradeAttempt(text, settings.engine, meta);
       },
       onError: function (m, info) {
@@ -4649,16 +4860,28 @@ window.LIBRARY_VERSES = [
     // Strict kinds (review, correction, endless, practice): one result, shown inline, then auto-advance.
     var d = G.gradeStrict(text, card.text, []);
     var r = { kind: kind, text: text, diff: d, overridden: [], committed: false, via: via, peeked: study.hint >= 2, stamp: Date.now(), taps: 0 };
+    r.trNotes = translationNotesFor(card, d.ops);
+    var acc = d.summary.accepted;
     r.dbgId = openDebugRecord(card, kind, text, via, meta, {
       diff: sumOps(d.ops),
-      score: { mode: 'strict', errors: d.summary.errors, flagged: d.summary.flagged, missed: d.summary.missed, extra: d.summary.extra, sub: d.summary.sub, heardWords: d.heardWords, targetWords: d.targetWords },
+      translationNotes: r.trNotes.length ? r.trNotes : undefined,
+      score: { mode: 'strict', errors: d.summary.errors, flagged: d.summary.flagged, accepted: acc, missed: d.summary.missed, extra: d.summary.extra, sub: d.summary.sub, heardWords: d.heardWords, targetWords: d.targetWords },
       thresholds: { mode: 'strict', maxErrors: 0 },
-      decision: { pass: d.pass, why: d.pass ? 'every word matched' : d.summary.errors + ' word(s) off: missed ' + d.summary.missed + ', extra ' + d.summary.extra + ', swapped ' + d.summary.sub } });
+      decision: { pass: d.pass, why: d.pass ? (acc ? 'every word matched; ' + acc + ' sound-alike or differently-split word(s) counted as correct' : 'every word matched') : d.summary.errors + ' word(s) off: missed ' + d.summary.missed + ', extra ' + d.summary.extra + ', swapped ' + d.summary.sub + (acc ? '; ' + acc + ' sound-alike(s) counted as correct' : '') } });
     study.result = r;
     playGradeSound(d.pass);
     if (d.pass) { commitResult(); r.markIdx = addMark(markKind(card)); }
     renderStudy();
-    study.timer = setTimeout(autoAdvance, d.pass ? REVIEW_PASS_HOLD_MS : FAIL_HOLD_MS);
+    // A pass that leaned on a sound-alike stays up a little longer so the accepted word can be read.
+    study.timer = setTimeout(autoAdvance, d.pass ? REVIEW_PASS_HOLD_MS + (acc ? ACCEPTED_HOLD_MS : 0) : FAIL_HOLD_MS + (r.trNotes.length ? 1500 : 0));
+  }
+
+  /** Misses that are the other translation's wording (NIV vs ESV). Informational only: they still count as misses. */
+  function translationNotesFor(card, ops) {
+    try {
+      var tn = window.TRANSLATION_NOTES || {}, entry = tn[card.ref];
+      return G.translationNotes(ops, entry, card.translation);
+    } catch (e) { return []; }
   }
 
   function currentSummary() { var r = study.result; return G.summarize(r.diff.ops, r.overridden); }
@@ -4691,7 +4914,7 @@ window.LIBRARY_VERSES = [
     var sum = currentSummary(), pass = sum.pass, t = today();
     var ovWords = r.diff.ops.filter(function (o) { return r.overridden.indexOf(o.id) >= 0; })
       .map(function (o) { return (o.target || o.heard) + (o.heard && o.target && o.heard !== o.target ? ' (heard "' + o.heard + '")' : ''); });
-    var detail = 'missed ' + sum.missed + ', extra ' + sum.extra + ', swapped ' + sum.sub + (r.peeked ? ', peeked' : '');
+    var detail = 'missed ' + sum.missed + ', extra ' + sum.extra + ', swapped ' + sum.sub + (sum.accepted ? ', accepted ' + sum.accepted : '') + (r.peeked ? ', peeked' : '');
     if (r.kind === 'review') {
       var out = S.recordReview(card, t, pass, schedCfg());
       replaceCard(out.card);
@@ -4713,7 +4936,7 @@ window.LIBRARY_VERSES = [
       errors: sum.errors, overridden: ovWords, detail: detail, via: r.via }, {
       overrides: ovOps, overrideTaps: r.taps || 0,
       final: { pass: pass, errors: sum.errors, overridden: sum.overridden },
-      decision: { pass: pass, why: pass ? (ovOps.length ? 'passed after ' + ovOps.length + ' flagged word(s) were marked as recognizer mistakes' : 'every word matched') : sum.errors + ' word(s) off: missed ' + sum.missed + ', extra ' + sum.extra + ', swapped ' + sum.sub } });
+      decision: { pass: pass, why: pass ? (ovOps.length ? 'passed after ' + ovOps.length + ' flagged word(s) were marked as recognizer mistakes' : sum.accepted ? 'every word matched; ' + sum.accepted + ' sound-alike or differently-split word(s) counted as correct' : 'every word matched') : sum.errors + ' word(s) off: missed ' + sum.missed + ', extra ' + sum.extra + ', swapped ' + sum.sub + (sum.accepted ? '; ' + sum.accepted + ' sound-alike(s) counted as correct' : '') } });
   }
 
   function nextPressed() {
@@ -5157,6 +5380,11 @@ window.LIBRARY_VERSES = [
     return { key: 'prompt', build: function () { return h('p', { class: 'verse dim prompt' }, 'Recite from memory.'); } };
   }
 
+  function acceptedText(r) {
+    var list = r.diff.ops.filter(function (o) { return o.type === 'accepted' && !o.part; }).map(function (o) { return '\u201c' + o.heard + '\u201d for \u201c' + String(o.target).replace(/[^\p{L}\p{N}' -]/gu, '') + '\u201d'; });
+    return 'Counted as correct: ' + list.join(', ') + '. Sounds the same.';
+  }
+
   function updateRecite(card) {
     var n = rv, t = today(), cfg = schedCfg();
     var settling = study.mode === 'result' && !!study.result;
@@ -5197,7 +5425,7 @@ window.LIBRARY_VERSES = [
     updateMarks(n);
 
     // Prompt slot: hidden-verse prompt, hint, or (briefly, on a miss) the word-diff. Never the verse while listening.
-    var pr = promptFor(card, r, failing && !blockFail);
+    var pr = promptFor(card, r, (failing && !blockFail) || (settling && !!sum && sum.accepted > 0));
     if (pr.key !== n.promptKey) { n.promptKey = pr.key; clear(n.prompt); n.prompt.appendChild(pr.build()); }
 
     // Orb: one fixed-size control; only colour, icon and label change.
@@ -5208,7 +5436,8 @@ window.LIBRARY_VERSES = [
       if (blockFail) { st = 'bad'; label = 'Not counted'; icn = 'cross'; }
       else if (failing) { st = 'bad'; label = 'Not verbatim'; icn = 'cross'; }
       else { st = 'ok'; label = 'Correct'; icn = 'check'; }
-    } else if (study.mode === 'listening') { st = 'live'; label = 'Listening. Tap when done'; icn = 'mic'; }
+    } else if (study.mode === 'listening' && study.checking) { st = 'live'; label = 'Checking…'; icn = 'mic'; }
+    else if (study.mode === 'listening') { st = 'live'; label = 'Listening. Tap when done'; icn = 'mic'; }
     else if (study.paused) { st = 'paused'; label = 'Paused. Tap to continue'; icn = 'mic'; }
     else { st = 'idle'; label = 'Tap to recite'; icn = 'mic'; }
     n.orb.className = 'btn mic orb rorb is-' + st;
@@ -5222,6 +5451,7 @@ window.LIBRARY_VERSES = [
     if (study.mode === 'listening') { stext = study.interim || study.note || ''; if (!study.interim && study.note) sc += ' note'; }
     else if (blockFail) { stext = shortReason(r.loose && r.loose.reasons); sc += ' bad'; }
     else if (failing) { stext = sum.errors + ' error' + (sum.errors > 1 ? 's' : '') + ': ' + sum.missed + ' missed, ' + sum.extra + ' extra, ' + sum.sub + ' swapped. Tap a flagged word if the mic misheard.'; sc += ' bad'; }
+    else if (settling && sum && sum.accepted > 0) { stext = acceptedText(r); sc += ' note'; }
     else if (study.note) { stext = study.note; sc += ' note'; }
     else if (study.msg) { stext = study.msg; sc += ' msg'; }
     n.status.className = sc; n.status.textContent = stext;
@@ -5249,6 +5479,15 @@ window.LIBRARY_VERSES = [
     r.diff.ops.forEach(function (o) {
       var ov = r.overridden.indexOf(o.id) >= 0, st = 'animation-delay:' + Math.min(n++, 34) * 38 + 'ms';
       if (o.type === 'match') { wrap.appendChild(h('span', { class: 'w ok', style: st }, o.target)); wrap.appendChild(document.createTextNode(' ')); return; }
+      if (o.type === 'accepted') {
+        // Counted as correct, but never hidden: it shows what was heard so a wrong acceptance is easy to spot.
+        var alabel = 'Heard "' + o.heard + '", counted as "' + String(o.target).replace(/[^\p{L}\p{N}' -]/gu, '') + '"' + (o.kind === 'compound' ? ' (same sounds, split differently)' : ' (sounds the same)');
+        var as = h('span', { class: 'w ok acc', style: st, title: alabel, 'aria-label': alabel });
+        if (!o.part) as.appendChild(h('small', null, o.heard));
+        else as.classList.add('part');
+        as.appendChild(document.createTextNode(o.target));
+        wrap.appendChild(as); wrap.appendChild(document.createTextNode(' ')); return;
+      }
       var cls = 'w bad ' + o.type + (ov ? ' ov' : '');
       var label = o.type === 'missed' ? 'Missed: ' + o.target : o.type === 'extra' ? 'Extra word: ' + o.heard : 'Said "' + o.heard + '" instead of "' + o.target + '"';
       var span = h('button', { class: cls, style: st, title: label + (ov ? ' — marked as recognizer error' : ' — tap to mark as recognizer error'), 'aria-label': label,
@@ -5258,7 +5497,13 @@ window.LIBRARY_VERSES = [
       else span.appendChild(document.createTextNode(o.heard));
       wrap.appendChild(span); wrap.appendChild(document.createTextNode(' '));
     });
-    return wrap;
+    var seen = {}, notes = (r.trNotes || []).filter(function (x) { return r.overridden.indexOf(x.id) < 0 && !seen[x.word + x.translation] && (seen[x.word + x.translation] = 1); });
+    if (!notes.length) return wrap;
+    var box = h('div', { class: 'diffbox' }, wrap);
+    notes.forEach(function (x) {
+      box.appendChild(h('p', { class: 'trnote' }, '\u201c' + x.word + '\u201d is the ' + x.translation + ' wording. This card is ' + (currentCard() && currentCard().translation || 'the other translation') + ', so it still counts as a miss.'));
+    });
+    return box;
   }
 
   // ---------- Verses view ----------
@@ -5398,7 +5643,7 @@ window.LIBRARY_VERSES = [
     });
   }
   function exportMeta() {
-    return { appVersion: APP_VERSION, userAgent: navigator.userAgent, engine: settings.engine, lang: settings.lang, saveClips: settings.saveClips !== false, resultsLog: log,
+    return { appVersion: APP_VERSION, userAgent: navigator.userAgent, engine: settings.engine, strictAsr: settings.strictAsr, strictModel: settings.strictModel, lang: settings.lang, saveClips: settings.saveClips !== false, resultsLog: log,
       clipsOffThisSession: clipState.off ? clipState.reason : null,
       thresholds: { simMin: settings.simMin, lenMin: settings.lenMin, lenMax: settings.lenMax, silenceMs: settings.silenceMs, correctRepeats: settings.correctRepeats },
       retention: DebugLog.LIMITS };
@@ -5435,7 +5680,8 @@ window.LIBRARY_VERSES = [
       return h('input', { type: 'number', min: min, max: max, step: step, value: settings[key], onchange: function (e) { var v = parseFloat(e.target.value); if (!isNaN(v)) { settings[key] = v; saveSettings(); } } });
     }
     function sel(key, opts) {
-      return h('select', { onchange: function (e) { var v = e.target.value; settings[key] = (typeof settings[key] === 'number') ? parseFloat(v) : v; saveSettings(); } },
+      return h('select', { onchange: function (e) { var v = e.target.value; settings[key] = (typeof settings[key] === 'number') ? parseFloat(v) : v; saveSettings();
+        if (key === 'strictAsr' || key === 'strictModel' || key === 'engine') { whisperState.failed = false; whisperState.fails = 0; whisperState.phase = Speech.whisperReady(settings.strictModel) ? 'ready' : 'idle'; preloadGradingModel(true); if (key !== 'strictModel') renderSettings(); } } },
         opts.map(function (o) { var op = h('option', { value: o[0] }, o[1]); if (String(settings[key]) === String(o[0])) op.selected = true; return op; }));
     }
     function chk(key, after) { return h('input', { type: 'checkbox', checked: key === 'saveClips' ? settings[key] !== false : settings[key], onchange: function (e) { settings[key] = e.target.checked; saveSettings(); if (after) after(e.target.checked); } }); }
@@ -5445,6 +5691,12 @@ window.LIBRARY_VERSES = [
       ' · Whisper (in-browser): ' + (Speech.whisperSupported ? 'can record ✓' : 'no microphone API')));
     cur.appendChild(row('Engine', sel('engine', [['webspeech', 'Browser speech (Web Speech API)'], ['whisper', 'Whisper in browser (transformers.js)']]),
       'Whisper downloads ~40–150 MB from a CDN on first use, then runs offline. Audio never leaves your device.'));
+    if (settings.engine !== 'whisper') {
+      cur.appendChild(row('Grade Review and Endless with', sel('strictAsr', [['whisper', 'Whisper (re-reads the recording)'], ['either', 'Whisper or browser speech, whichever is cleaner'], ['webspeech', 'Browser speech only']]),
+        'Browser speech still shows your words live. After you finish, Whisper re-reads the recording on your device and that is what gets graded. If Whisper is not ready or fails, browser speech grades as before. New Verses (the 5-day sequence) always uses browser speech.'));
+      cur.appendChild(row('Whisper model for grading', sel('strictModel', [['Xenova/whisper-base.en', 'base.en (accurate, ~75 MB)'], ['Xenova/whisper-tiny.en', 'tiny.en (faster, ~40 MB, less accurate)']])));
+      cur.appendChild(h('p', { class: 'dim small', id: 'wgstat' }, whisperStatusText()));
+    }
     cur.appendChild(row('Whisper model', sel('whisperModel', [['Xenova/whisper-tiny.en', 'tiny.en (fast, ~40 MB)'], ['Xenova/whisper-base.en', 'base.en (more accurate, ~75 MB)']])));
     var st = h('span', { class: 'dim small', id: 'wstat' });
     cur.appendChild(h('div', { class: 'actions row' }, h('button', { class: 'btn', onclick: function () {
@@ -5591,13 +5843,16 @@ window.LIBRARY_VERSES = [
     startEndless: startEndless, stopEndless: stopEndless,
     endlessResume: function () { return Store.loadEndlessResume(isDemo()); },
     debug: {
-      clipState: clipState, version: APP_VERSION, lastError: function () { return DebugLog.lastError(); },
+      clipState: clipState, whisperState: whisperState, fakeWhisper: function (fn) { asrStub = fn || null; whisperState.failed = false; whisperState.fails = 0; },
+      suspect: noteClipSuspect, version: APP_VERSION, lastError: function () { return DebugLog.lastError(); },
       buildExport: function () { return DebugLog.buildExport(exportMeta()); },
       exportDebug: function () { var m = document.createElement('p'), r = document.createElement('div'); return exportDebug(m, r).then(function () { return m.textContent; }); }
     }
   };
   DebugLog.prune();
   setTab();
+  // Warm the grading model shortly after launch so the first Review attempt does not wait on a download.
+  if (!window.__smNoPreload) setTimeout(function () { try { preloadGradingModel(false); } catch (e) {} }, 4000);
 })();
 
 </script>

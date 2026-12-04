@@ -1,6 +1,6 @@
 /* Service worker: precache the app shell; runtime-cache CDN (transformers.js / Whisper model files). */
-const VERSION = 'sm-v17';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'grading.js', 'scheduler.js', 'seeds.js', 'library-verses.js', 'store.js', 'debuglog.js', 'speech.js',
+const VERSION = 'sm-v18';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'grading.js', 'scheduler.js', 'seeds.js', 'library-verses.js', 'translation-notes.js', 'store.js', 'debuglog.js', 'speech.js',
   'manifest.json', 'fonts/newsreader-roman.woff2', 'fonts/newsreader-italic.woff2', 'fonts/Vollkorn.ttf', 'fonts/HankenGrotesk.ttf', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

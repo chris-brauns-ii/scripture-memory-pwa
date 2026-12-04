@@ -50,7 +50,8 @@
           closeStream();
           if (!chunks.length) { res(null); return; }
           var blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' }), clip = { blob: blob, mime: blob.type, ms: tStop - t0 - (h.startOffsetMs || 0), startOffsetMs: h.startOffsetMs, peakRms: null };
-          withTimeout(toMono16k(blob).then(peakRms), 3000).then(function (p) { clip.peakRms = p; res(clip); }, function () { res(clip); });
+          // The decoded 16 kHz audio rides along (as _audio, never stored) so Whisper does not have to decode the clip a second time.
+          withTimeout(toMono16k(blob).then(function (a) { clip._audio = a; return peakRms(a); }), 3000).then(function (p) { clip.peakRms = p; res(clip); }, function () { res(clip); });
         }
         try { if (rec.state === 'inactive') { fin(); return; } rec.onstop = fin; rec.stop(); } catch (e) { fin(); }
       }), 6000).catch(function () { return null; });
@@ -70,9 +71,10 @@
       try { rec.abort(); } catch (e) {}
       var final = text.replace(/\s+/g, ' ').trim(), clipP = clipH ? clipH.stop() : null;
       if (clipP && !final) {
-        // Nothing recognised although the recorder was running: if the clip holds speech-level audio the recorder may be
-        // starving the recogniser (a known iOS risk), so tell the app to stop recording for the session.
-        clipP.then(function (c) { if (c && c.peakRms > CONFLICT_RMS && c.ms > 3000 && o.onClipFailure) o.onClipFailure('recogniser returned nothing while the clip held speech-level audio (possible mic conflict)'); });
+        // Nothing recognised although the clip holds speech-level audio. That alone is NOT proof the recorder starved the recogniser:
+        // a recogniser stall after filler speech looks identical. Report it as a suspect; the app only turns clips off after several
+        // in a row. Real recorder / audio-capture errors are reported through onClipFailure, which disables immediately.
+        clipP.then(function (c) { if (c && c.peakRms > CONFLICT_RMS && c.ms > 3000 && o.onClipSuspect) o.onClipSuspect('recogniser returned nothing while the clip held speech-level audio'); });
       }
       o.onDone(final, reason, { engine: 'webspeech', reason: reason, listenMs: Date.now() - t0, firstResultMs: firstResultMs, interims: interims, alternatives: alts, confidence: conf,
         clip: clipP, clipStatus: !o.recordClip ? 'off' : !clipH ? 'off' : clipH.failed ? 'failed: ' + clipH.failed : clipH.started ? 'recorded' : 'not-started' });
@@ -126,12 +128,12 @@
   }
 
   // ---------------- Whisper (optional) ----------------
-  var whisperPipe = null, whisperModelName = null, whisperLoading = null;
+  var whisperPipe = null, whisperPipeModel = null, whisperModelName = null, whisperLoading = null;
   var persistent = { stream: null };
   var TRANSFORMERS_URL = 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
 
   function loadWhisper(model, onProgress) {
-    if (whisperPipe && whisperModelName === model) return Promise.resolve(whisperPipe);
+    if (whisperPipe && whisperPipeModel === model) return Promise.resolve(whisperPipe);
     if (whisperLoading && whisperModelName === model) return whisperLoading;
     whisperModelName = model;
     whisperLoading = import(TRANSFORMERS_URL).then(function (tf) {
@@ -139,9 +141,22 @@
       return tf.pipeline('automatic-speech-recognition', model, {
         progress_callback: function (p) { onProgress && onProgress(p); }
       });
-    }).then(function (p) { whisperPipe = p; return p; }).catch(function (e) { whisperLoading = null; whisperModelName = null; throw e; });
+    }).then(function (p) { whisperPipe = p; whisperPipeModel = model; return p; }).catch(function (e) { whisperLoading = null; whisperModelName = null; throw e; });
     return whisperLoading;
   }
+
+  /** Transcribe a finished clip ({blob, _audio?}) with the already-loaded model. Resolves {text, ms} or {error}; never rejects, never hangs. */
+  function transcribeClip(model, clip, timeoutMs) {
+    var t0 = Date.now();
+    if (!clip || !clip.blob) return Promise.resolve({ error: 'no clip' });
+    var work = loadWhisper(model).then(function (pipe) {
+      var audioP = clip._audio ? Promise.resolve(clip._audio) : toMono16k(clip.blob);
+      return audioP.then(function (a) { return pipe(a, { chunk_length_s: 30, stride_length_s: 5 }); });
+    }).then(function (r) { return { text: ((r && r.text) || '').trim(), ms: Date.now() - t0 }; },
+      function (e) { return { error: 'whisper failed: ' + (e && e.message || e) }; });
+    return Promise.race([work, new Promise(function (r) { setTimeout(function () { r({ error: 'whisper timed out after ' + Math.round((timeoutMs || 20000) / 1000) + ' s' }); }, timeoutMs || 20000); })]);
+  }
+  function whisperReady(model) { return !!(whisperPipe && whisperPipeModel === model); }
 
   function getStream() {
     if (persistent.stream && persistent.stream.getTracks().some(function (t) { return t.readyState === 'live'; })) return Promise.resolve(persistent.stream);
@@ -224,6 +239,8 @@
     whisperSupported: !!(root.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia),
     listen: function (o) { return o.engine === 'whisper' ? whisper(o) : webSpeech(o); },
     preloadWhisper: loadWhisper,
+    whisperReady: whisperReady,
+    transcribeClip: transcribeClip,
     releaseStream: releaseStream
   };
 })(typeof self !== 'undefined' ? self : this);

@@ -1,0 +1,305 @@
+{
+ "note": "Strict-mode attempts from the 3:25 PM ET debug export (MacBook Chrome). webspeech = what the recogniser returned live; whisperBase/whisperTiny = faster-whisper (greedy) re-reads of the recorded clips. oldPass = what sm-v17 decided.",
+ "attempts": [
+  {
+   "n": 0,
+   "ref": "Proverbs 16:3",
+   "translation": "ESV",
+   "refText": "Commit your work to the Lord, and your plans will be established.",
+   "webspeech": "commit your work to the Lord and your plans will be established",
+   "whisperBase": "Commit your work to the Lord and your plans will be established.",
+   "whisperTiny": "Commit your work to the Lord and your plans will be established.",
+   "oldPass": true
+  },
+  {
+   "n": 1,
+   "ref": "2 Corinthians 5:14",
+   "translation": "NIV",
+   "refText": "For Christ’s love compels us, because we are convinced that one died for all, and therefore all died.",
+   "webspeech": "for Christ's love controls us because we are convinced that one died for all and therefore all died",
+   "whisperBase": "For Christ's love controls us because we are convinced that one died for all and therefore all died.",
+   "whisperTiny": "For Christ's love controls us because we are convinced that one died for all and therefore all died.",
+   "oldPass": false
+  },
+  {
+   "n": 2,
+   "ref": "2 Corinthians 5:15",
+   "translation": "NIV",
+   "refText": "And he died for all, that those who live should no longer live for themselves but for him who died for them and was raised again.",
+   "webspeech": "and he died for all that those who live should no longer live for themselves but for him who died for them and was raised again",
+   "whisperBase": "And he died for all that those who lived should no longer live for themselves, but for him who died for them and was raised again.",
+   "whisperTiny": "and he died for all that those who live, should no longer look for themselves, but for them and was raised again.",
+   "oldPass": true
+  },
+  {
+   "n": 3,
+   "ref": "1 Corinthians 10:13",
+   "translation": "NIV",
+   "refText": "No temptation has overtaken you except what is common to mankind. And God is faithful; he will not let you be tempted beyond what you can bear. But when you are tempted, he will also provide a way out so that you can endure it.",
+   "webspeech": "no temptation has overtaken you except which is common to man got his faithful and will not let you be tempted beyond your abilities but with the Temptation he will also provide a way of Escape that you may be able to endure",
+   "whisperBase": "No temptation has overtaking you except which is common to man. God is faithful and will not let you be tempted beyond your abilities but with the temptation he will also provide a way of escape that you may be able to endure.",
+   "whisperTiny": "The next question is, what is the comment? Will not be tempted beyond your abilities, but with the temptation, he will also provide a way of escape that you may be able to endure.",
+   "oldPass": false
+  },
+  {
+   "n": 4,
+   "ref": "2 Timothy 2:22",
+   "translation": "ESV",
+   "refText": "So flee youthful passions and pursue righteousness, faith, love, and peace, along with those who call on the Lord from a pure heart.",
+   "webspeech": "so flee the evil desires of Youth and pursue righteousness Faith love and peace along with those who call in the Lord out of a pure heart",
+   "whisperBase": "So, flee the evil desires of youth and pursue righteousness, faith, love, and peace along with those who call on the Lord out of a pure heart.",
+   "whisperTiny": "To complete the evil desires of youth and pursue righteousness, faith, love, and peace along with those who call on the Lord out of a pure heart.",
+   "oldPass": false
+  },
+  {
+   "n": 5,
+   "ref": "Proverbs 25:28",
+   "translation": "NIV",
+   "refText": "Like a city whose walls are broken through is a person who lacks self-control.",
+   "webspeech": "like a city whose walls are broken down is a man who lacks self-control",
+   "whisperBase": "Like a city whose walls are broken down is a man who lacks self-control.",
+   "whisperTiny": "Like a city whose walls are broken down is a man who lacks self-control.",
+   "oldPass": false
+  },
+  {
+   "n": 6,
+   "ref": "Proverbs 5:21",
+   "translation": "ESV",
+   "refText": "For a man’s ways are before the eyes of the Lord, and he ponders all his paths.",
+   "webspeech": "for a man's ways or before the eyes of the Lord and He Ponders his paths",
+   "whisperBase": "For a man's ways are before the eyes of the Lord and he ponders his paths.",
+   "whisperTiny": "For a man's ways or before the eyes of the Lord and he ponders his paths.",
+   "oldPass": false
+  },
+  {
+   "n": 7,
+   "ref": "Proverbs 1:7",
+   "translation": "ESV",
+   "refText": "The fear of the Lord is the beginning of knowledge; fools despise wisdom and instruction.",
+   "webspeech": "the fear of the Lord is the beginning of knowledge fools despise wisdom and instruction",
+   "whisperBase": "The fear of the Lord is that the beginning of knowledge fools despise wisdom and instruction.",
+   "whisperTiny": "The fear of the Lord is the beginning of knowledge, fools despise wisdom and instruction.",
+   "oldPass": true
+  },
+  {
+   "n": 8,
+   "ref": "Romans 3:23",
+   "translation": "ESV",
+   "refText": "for all have sinned and fall short of the glory of God,",
+   "webspeech": "for all have seen involved short of the glory of God",
+   "whisperBase": "For all have sinned and fall short at the glory of God.",
+   "whisperTiny": "For all of you have seen and well-shorted the glory of God.",
+   "oldPass": false
+  },
+  {
+   "n": 9,
+   "ref": "Romans 5:8",
+   "translation": "ESV",
+   "refText": "but God shows his love for us in that while we were still sinners, Christ died for us.",
+   "webspeech": "but God demonstrates his love for us and that while we were still sinners Christ died for us",
+   "whisperBase": "But God demonstrates His love for us and that while we were still sinners, Christ died for us.",
+   "whisperTiny": "But God demonstrates His love for us and that while we were still sinners Christ died for us.",
+   "oldPass": false
+  },
+  {
+   "n": 10,
+   "ref": "Colossians 3:5",
+   "translation": "ESV",
+   "refText": "Put to death therefore what is earthly in you: sexual immorality, impurity, passion, evil desire, and covetousness, which is idolatry.",
+   "webspeech": "put to death there for what is Earthly in you sexual immorality and Purity passion evil desire and covetousness which is idolatry",
+   "whisperBase": "Put to death therefore what is earthly in you, sexual immorality, impurity, passion, evil desire and covetousness, which is idolatry.",
+   "whisperTiny": "Put to debt therefore what is earthly in you sexual immorality, impurity, passion, evil desire, and covetousness which is idolatry.",
+   "oldPass": false
+  },
+  {
+   "n": 11,
+   "ref": "1 Timothy 1:17",
+   "translation": "ESV",
+   "refText": "To the King of the ages, immortal, invisible, the only God, be honor and glory forever and ever. Amen.",
+   "webspeech": "to the king of Ages Immortal invisible the only God be honor and Glory forever and ever amen",
+   "whisperBase": "To the king of ages, immortal, invisible, the only God, be honor and glory forever and ever. Amen.",
+   "whisperTiny": "To the King of Ages immortal, invisible, the only God, be honor and glory forever and ever, amen.",
+   "oldPass": false
+  },
+  {
+   "n": 12,
+   "ref": "Galatians 6:14",
+   "translation": "ESV",
+   "refText": "But far be it from me to boast except in the cross of our Lord Jesus Christ, by which the world has been crucified to me, and I to the world.",
+   "webspeech": "but far be it for me to boast except in the cross of our Lord Jesus Christ by which the world has been crucified to me and I to the world",
+   "whisperBase": "But far be it for me to boast except in the cross of our Lord Jesus Christ by which the world has been crucified to me and I to the world.",
+   "whisperTiny": "But far be it for me to boast, except in the cross of... ...the world has been crucified to me and I to the world.",
+   "oldPass": false
+  },
+  {
+   "n": 13,
+   "ref": "Ephesians 2:8",
+   "translation": "ESV",
+   "refText": "For by grace you have been saved through faith. And this is not your own doing; it is the gift of God,",
+   "webspeech": "for by Grace you have been saved through faith and this is not of your own doing it is the gift of God",
+   "whisperBase": "For by grace you have been saved through faith and this is not of your own doing. It is the gift of God.",
+   "whisperTiny": "For by grace you have been saved through faith and this is not of your own doing it is the gift of God.",
+   "oldPass": false
+  },
+  {
+   "n": 14,
+   "ref": "Matthew 28:19",
+   "translation": "ESV",
+   "refText": "Go therefore and make disciples of all nations, baptizing them in the name of the Father and of the Son and of the Holy Spirit,",
+   "webspeech": "go there for and Make Disciples of all Nations baptizing them in the name of the father and of the son and of the Holy Spirit",
+   "whisperBase": "Go therefore and make disciples of all nations, baptizing them in the name of the Father, and of the Son, and of the Holy Spirit.",
+   "whisperTiny": "Go there for and make disciples of all nations, baptizing them in the name of the Father, and of the Son, and of the Holy Spirit.",
+   "oldPass": false
+  },
+  {
+   "n": 15,
+   "ref": "Matthew 28:20",
+   "translation": "ESV",
+   "refText": "teaching them to observe all that I have commanded you. And behold, I am with you always, to the end of the age.”",
+   "webspeech": "teaching them to observe all that I have commanded you and behold and with you always to the end of the age",
+   "whisperBase": "Teaching them to observe all that I have commanded you and behold, and with you always to the end of the age.",
+   "whisperTiny": "Teaching them to observe all that I have commanded you and behold and with you always to the end of the age.",
+   "oldPass": false
+  },
+  {
+   "n": 16,
+   "ref": "Matthew 5:11",
+   "translation": "ESV",
+   "refText": "“Blessed are you when others revile you and persecute you and utter all kinds of evil against you falsely on my account.",
+   "webspeech": "blessed are you when others revile you and persecute you and other all kinds of evil against you falsely on my account",
+   "whisperBase": "Blessed are you when others revile you and persecute you. Another all kinds of people against you falsely on my account.",
+   "whisperTiny": "Blessed are you when others revile you and persecute you and utter all kinds of people against you. by account.",
+   "oldPass": false
+  },
+  {
+   "n": 17,
+   "ref": "Matthew 5:12",
+   "translation": "ESV",
+   "refText": "Rejoice and be glad, for your reward is great in heaven, for so they persecuted the prophets who were before you.",
+   "webspeech": "rejoice and be glad for your reward is great in heaven for so they persecuted the prophets who were before you",
+   "whisperBase": "Rejoice and be glad for your reward is great in heaven, so they persecuted the prophets who were before you.",
+   "whisperTiny": "Rejoice and be glad for your reward is great in heaven, or so they persecuted the prophets who were before you.",
+   "oldPass": true
+  },
+  {
+   "n": 18,
+   "ref": "Galatians 2:20",
+   "translation": "ESV",
+   "refText": "I have been crucified with Christ. It is no longer I who live, but Christ who lives in me. And the life I now live in the flesh I live by faith in the Son of God, who loved me and gave himself for me.",
+   "webspeech": "I have been crucified with Christ it is no longer I live but Christ who lives in me and the life I not live in the flesh I live it by the by faith in the Son of God who loved me and gave himself for me",
+   "whisperBase": "I have been crucified with Christ. It is no longer I who live, but Christ who lives in me. In the life I now live in the flesh, I live by faith in the Son of God who loved me and gave himself for me.",
+   "whisperTiny": "I have been crucified with Christ. It is no longer I who live but Christ who lives in me. And the life I now live in the flesh, I live it by the faith and the Son of God who love me and gave himself for me.",
+   "oldPass": false
+  },
+  {
+   "n": 19,
+   "ref": "Romans 10:9",
+   "translation": "ESV",
+   "refText": "because, if you confess with your mouth that Jesus is Lord and believe in your heart that God raised him from the dead, you will be saved.",
+   "webspeech": "if you confess with your mouth that Jesus is Lord and believe in your heart that God raised him from the dead you will be saved",
+   "whisperBase": "If you confess with your mouth that Jesus is Lord and believe in your heart that God raised him from the dead, you will be saved.",
+   "whisperTiny": "If you confess with your mouth that Jesus is Lord and believe in your heart that got and the dead you will be saved.",
+   "oldPass": false
+  },
+  {
+   "n": 20,
+   "ref": "1 Corinthians 10:31",
+   "translation": "ESV",
+   "refText": "So, whether you eat or drink, or whatever you do, do all to the glory of God.",
+   "webspeech": "no temptation is overtaking you that way no let me start over do nothing whatever you do in order to do everything in the name of the Lord Jesus giving thanks to God the Father through him",
+   "whisperBase": "No temptation has overtaken you. Oh, wait, no, let me start over. Do nothing. And whatever you do and word or deed, do everything in the name of the Lord Jesus, giving thanks to God the Father through Him.",
+   "whisperTiny": "No temptation has overtaken you. Oh, let me start over. Do nothing. And whatever you do, in order to do everything in the name of the name of the the Lord Jesus giving thanks to God the Father through him.",
+   "oldPass": false
+  },
+  {
+   "n": 21,
+   "ref": "Titus 2:11",
+   "translation": "ESV",
+   "refText": "For the grace of God has appeared, bringing salvation for all people,",
+   "webspeech": "for God's Grace's appeared training us to announce worldly passions and to live self-controlled upright and got their lives in the presidency age",
+   "whisperBase": "For God's grace has appeared, training us to announce worldly passions and to live self-controlled样 upright and Godlyimei's in the presid age.",
+   "whisperTiny": "For God's grace has appeared, training us to renounce worldly passions into life self-controlled upright and godly laughs in the press-ed age.",
+   "oldPass": false
+  },
+  {
+   "n": 23,
+   "ref": "Titus 2:12",
+   "translation": "ESV",
+   "refText": "training us to renounce ungodliness and worldly passions, and to live self-controlled, upright, and godly lives in the present age,",
+   "webspeech": "training us to renounce Godly Passions and to live self-controlled upright and godly lives in the present age",
+   "whisperBase": null,
+   "whisperTiny": null,
+   "oldPass": false
+  },
+  {
+   "n": 24,
+   "ref": "Titus 2:13",
+   "translation": "ESV",
+   "refText": "waiting for our blessed hope, the appearing of the glory of our great God and Savior Jesus Christ,",
+   "webspeech": "waiting for a blessed hope the appearing of the glory of our great God and Savior Jesus Christ",
+   "whisperBase": null,
+   "whisperTiny": null,
+   "oldPass": false
+  },
+  {
+   "n": 25,
+   "ref": "Titus 2:14",
+   "translation": "ESV",
+   "refText": "who gave himself for us to redeem us from all lawlessness and to purify for himself a people for his own possession who are zealous for good works.",
+   "webspeech": "who gave himself for us to redeem us from all lawlessness into purify for himself a people for his own possession for zealous for good works",
+   "whisperBase": null,
+   "whisperTiny": null,
+   "oldPass": false
+  },
+  {
+   "n": 26,
+   "ref": "2 Corinthians 10:5",
+   "translation": "ESV",
+   "refText": "We destroy arguments and every lofty opinion raised against the knowledge of God, and take every thought captive to obey Christ,",
+   "webspeech": "not that I have already obtained it or in perfect but I press on to make it my own because Christ has made me his own",
+   "whisperBase": null,
+   "whisperTiny": null,
+   "oldPass": false
+  },
+  {
+   "n": 27,
+   "ref": "Philemon 6",
+   "translation": "ESV",
+   "refText": "and I pray that the sharing of your faith may become effective for the full knowledge of every good thing that is in us for the sake of Christ.",
+   "webspeech": "and I pray that the sharing of your faith may become effective for the full knowledge of every good thing that is in us for the sake of Christ",
+   "whisperBase": null,
+   "whisperTiny": null,
+   "oldPass": true
+  },
+  {
+   "n": 28,
+   "ref": "John 8:31",
+   "translation": "ESV",
+   "refText": "So Jesus said to the Jews who had believed him, “If you abide in my word, you are truly my disciples,",
+   "webspeech": "he said to them little children you are from God and you have overcome them for he was in he was greater than he was in the world",
+   "whisperBase": null,
+   "whisperTiny": null,
+   "oldPass": false
+  },
+  {
+   "n": 29,
+   "ref": "John 8:32",
+   "translation": "ESV",
+   "refText": "and you will know the truth, and the truth will set you free.”",
+   "webspeech": "you will know the truth and the truth will set you free",
+   "whisperBase": null,
+   "whisperTiny": null,
+   "oldPass": false
+  },
+  {
+   "n": 30,
+   "ref": "Isaiah 41:10",
+   "translation": "ESV",
+   "refText": "fear not, for I am with you; be not dismayed, for I am your God; I will strengthen you, I will help you, I will uphold you with my righteous right hand.",
+   "webspeech": "if you're not fine with you be not dismayed for I'm your God I will strengthen you I will help you I will uphold you with my righteous right hand",
+   "whisperBase": null,
+   "whisperTiny": null,
+   "oldPass": false
+  }
+ ]
+}

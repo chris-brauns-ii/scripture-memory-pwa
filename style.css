@@ -1161,3 +1161,12 @@ body.in-session #view { padding: 0; }
 
 /* Debug log (Settings): the status line and share buttons only take space once an export has run. */
 #dbgmsg:empty, #dbgready:empty { display: none; }
+
+/* sm-v18: accepted sound-alikes (counted correct, always visible) and translation notes */
+.diff .w.acc { display: inline-block; border-bottom: 2px dotted var(--color-accent); line-height: 1.15; vertical-align: bottom; text-align: center; }
+.diff .w.acc small { display: block; font-family: var(--font-body); font-size: var(--text-xs); font-style: normal; color: var(--color-accent); line-height: 1.1; }
+.diff .w.acc.part { padding-top: 0; }
+.diffbox { display: grid; gap: var(--space-xs); }
+.trnote { margin: 0; font-family: var(--font-body); font-size: var(--text-sm); line-height: var(--leading-snug); color: var(--color-ink-2); border-left: 2px solid var(--color-warn); padding-left: var(--space-xs); max-width: 32em; }
+.s-status.note { color: var(--color-ink-2); }
+.diff .w.bad.sub small { margin-right: var(--space-2xs, 4px); font-size: 0.8em; text-decoration: line-through; opacity: 0.8; }

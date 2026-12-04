@@ -22,6 +22,8 @@
     silenceMs: 1500, lang: 'en-US',
     engine: 'webspeech',                           // 'webspeech' | 'whisper'
     whisperModel: 'Xenova/whisper-tiny.en',
+    strictAsr: 'whisper',                          // Review/Endless grading: 'whisper' | 'either' | 'webspeech'
+    strictModel: 'Xenova/whisper-base.en',         // model used to re-read the attempt clip
     correctRepeats: 3, blockMode: 'stay',          // 'stay' on a card until its day is done | 'cycle'
     autoAdvanceMs: 1800, autoListen: true,
     dayOffset: 0, demoDayOffset: 0,

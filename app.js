@@ -42,13 +42,28 @@
   // ---------- debug log (on-device, IndexedDB) ----------
   // One record per recite attempt, written at the same moments the existing results log is. Recording never touches grading,
   // scheduling or the UI: every write is asynchronous, queued and failure-tolerant.
-  var APP_VERSION = 'sm-v17';
+  var APP_VERSION = 'sm-v18';
   var SESSION_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   var VOICE_RMS = 0.02;
-  var clipState = { off: false, reason: '' };   // set when a recorder failure turned clip capture off for this session
+  var clipState = { off: false, reason: '', suspects: 0 };   // off: a recorder failure turned clip capture off for this session
+  var CLIP_SUSPECT_LIMIT = 3;   // consecutive loud no-result listens before clips are paused (one is usually just a recogniser stall)
   var lastDebugId = null, lastDebugAt = 0;
+  // Whisper grading of strict attempts (Review, Endless, Practice, Correction) reuses the per-attempt recorder clip. Web Speech keeps
+  // giving the live words; Whisper only re-reads the finished clip. Any failure falls back to what Web Speech heard.
+  var whisperState = { phase: 'idle', pct: 0, fails: 0, failed: false, err: '' };
+  var WHISPER_TIMEOUT_MS = 25000, asrStub = null;
+  function hybridOn() { return settings.engine !== 'whisper' && settings.strictAsr !== 'webspeech' && (Speech.whisperSupported || !!asrStub) && !whisperState.failed; }
+  function keepClip() { return settings.saveClips !== false && DebugLog.supported(); }
   function clipWanted() {
-    return settings.saveClips !== false && DebugLog.supported() && (settings.engine === 'whisper' || !clipState.off);
+    return (keepClip() || hybridOn()) && (settings.engine === 'whisper' || !clipState.off);
+  }
+  /** Loud audio but nothing recognised. Only a run of these (no recognised attempt between) pauses clips: one is usually a recogniser stall. */
+  function noteClipSuspect(why) {
+    if (settings.engine === 'whisper' || clipState.off) return;
+    clipState.suspects++;
+    var note = 'loud audio but nothing recognised (' + clipState.suspects + ' of ' + CLIP_SUSPECT_LIMIT + ' in a row before clip capture is paused)';
+    if (lastDebugId && lastDebugAt >= (study.listenStartedAt || 0)) DebugLog.update(lastDebugId, function (rec) { rec.notes = (rec.notes || []).concat(note); });
+    if (clipState.suspects >= CLIP_SUSPECT_LIMIT) noteClipFailure(why + ', ' + CLIP_SUSPECT_LIMIT + ' times in a row (possible mic conflict)');
   }
   function noteClipFailure(why) {
     if (settings.engine === 'whisper' || clipState.off) return;
@@ -62,7 +77,8 @@
   function stageText(card) {
     try { var d = S.describe(card, today(), schedCfg()); return d.stage + ' (' + d.detail + ')'; } catch (e) { return card.phase || ''; }
   }
-  function sumOps(ops) { return ops.map(function (o) { return { id: o.id, type: o.type, target: o.target, heard: o.heard }; }); }
+  function sumOps(ops) { return ops.map(function (o) { var x = { id: o.id, type: o.type, target: o.target, heard: o.heard }; if (o.kind) x.kind = o.kind; return x; }); }
+  function stripAudio(c) { return c && c.blob ? { blob: c.blob, mime: c.mime, ms: c.ms, startOffsetMs: c.startOffsetMs, peakRms: c.peakRms } : c; }
   /** Starts the debug record for an attempt that was just heard/typed; returns its id (also stored on the results-log entry). */
   function openDebugRecord(card, kind, text, via, meta, extra) {
     var m = meta || {}, now = new Date(), typed = via === 'typed';
@@ -84,7 +100,8 @@
       if (thisAttempt) rec.clip.status = 'failed: ' + clipState.reason;
     }
     lastDebugId = rec.id; lastDebugAt = Date.now();
-    DebugLog.add(rec, typed ? null : m.clip);
+    if (m.asr) rec.asr = m.asr;
+    DebugLog.add(rec, typed || !keepClip() ? null : (m.clip ? Promise.resolve(m.clip).then(stripAudio) : m.clip));
     return rec.id;
   }
 
@@ -215,6 +232,7 @@
   var LISTEN_GAP_MS = 150;
   var REVIEW_PASS_HOLD_MS = 700;
   var FAIL_HOLD_MS = 3500;        // word-diff stays inline this long after a strict miss
+  var ACCEPTED_HOLD_MS = 1800;   // extra time to read an accepted sound-alike after a pass
   var BLOCK_FAIL_HOLD_MS = 1800;  // short reason stays inline this long after a New Verses miss
   var FLASH_MS = 650;             // orb shows the verdict this long after a New Verses rep
   var MARK_CAP = 48;              // newest marks kept in the session tally row
@@ -374,6 +392,73 @@
     }
   }
 
+  function attemptKind(card) {
+    return study.endless ? 'endless' : study.free ? 'practice' : study.correction ? 'correction' : card.phase === 'block' ? 'block' : 'review';
+  }
+  function wordCount(t) { return G.normalize(t, { dropFillers: true }).length; }
+  function setChecking(msg) {
+    study.modelMsg = msg || ''; study.checking = !!msg;
+    var n = document.getElementById('modelmsg'); if (n) n.textContent = study.modelMsg;
+    if (tab === 'study' && rvAttached() && currentCard()) updateRecite(currentCard());
+  }
+  /** Loads the grading model in the background (idle, after launch / when the setting changes). Never blocks an attempt. */
+  function preloadGradingModel(force) {
+    if (!hybridOn() || whisperState.phase === 'loading' || (asrStub || Speech.whisperReady(settings.strictModel))) { if (asrStub || Speech.whisperReady(settings.strictModel)) whisperState.phase = 'ready'; return; }
+    try { if (!force && navigator.connection && navigator.connection.saveData) { whisperState.phase = 'idle'; return; } } catch (e) {}
+    whisperState.phase = 'loading'; whisperState.err = '';
+    Speech.preloadWhisper(settings.strictModel, function (p) {
+      if (p && p.progress != null) whisperState.pct = Math.round(p.progress);
+      var n = document.getElementById('wgstat'); if (n) n.textContent = whisperStatusText();
+    }).then(function () { whisperState.phase = 'ready'; }, function (e) { whisperState.phase = 'failed'; whisperState.err = String(e && e.message || e); })
+      .then(function () { var n = document.getElementById('wgstat'); if (n) n.textContent = whisperStatusText(); });
+  }
+  function whisperStatusText() {
+    if (settings.strictAsr === 'webspeech') return 'Off: grading with browser speech only.';
+    if (whisperState.failed) return 'Paused this session after repeated Whisper failures (' + (whisperState.err || 'unknown') + '). Using browser speech.';
+    if (whisperState.phase === 'ready') return 'Whisper model ready.';
+    if (whisperState.phase === 'loading') return 'Downloading the Whisper model' + (whisperState.pct ? ': ' + whisperState.pct + '%' : '…') + ' Until it finishes, browser speech grades.';
+    if (whisperState.phase === 'failed') return 'Could not load the Whisper model (' + whisperState.err + '). Using browser speech. It needs internet the first time.';
+    return 'Not loaded yet. Browser speech grades until it is.';
+  }
+  /**
+   * Strict attempts: Web Speech already gave the live words and a clip was recorded alongside. Re-read the clip with Whisper and
+   * grade that. Policy 'whisper': Whisper's words. 'either': whichever of the two transcripts has fewer errors.
+   * Anything that goes wrong (model not ready, error, timeout, suspiciously short) grades what Web Speech heard, as before.
+   */
+  function hybridGrade(card, wsText, meta) {
+    var model = settings.strictModel, tok = study.asrTok = (study.asrTok || 0) + 1;
+    var asr = { policy: settings.strictAsr, model: model, webspeechText: wsText, whisperText: null, whisperMs: null, used: 'webspeech', why: '' };
+    function go(text, used) {
+      if (tok !== study.asrTok || study.mode !== 'listening' || study.sess || !currentCard() || currentCard().id !== card.id) { if (tok === study.asrTok) setChecking(''); return; }   // skipped meanwhile
+      asr.used = used; setChecking('');
+      meta.asr = asr;
+      if (used === 'whisper') { meta.engine = 'webspeech+whisper'; meta.transcribeMs = asr.whisperMs; }
+      gradeAttempt(text, used === 'whisper' ? 'webspeech+whisper' : 'webspeech', meta);
+    }
+    var ready = asrStub ? true : Speech.whisperReady(model);
+    if (!ready) { preloadGradingModel(); asr.why = 'Whisper model not ready (' + whisperState.phase + ')'; go(wsText, 'webspeech'); return; }
+    setChecking('Checking with Whisper…');
+    Promise.resolve(meta.clip).then(function (clip) {
+      if (!clip || !clip.blob) return { error: 'no clip' };
+      return asrStub ? Promise.resolve(asrStub(clip)).catch(function (e) { return { error: String(e && e.message || e) }; }) : Speech.transcribeClip(model, clip, WHISPER_TIMEOUT_MS);
+    }).then(function (r) {
+      r = r || { error: 'no result' };
+      if (r.error || !r.text) {
+        asr.why = r.error || 'Whisper returned no text';
+        if (r.error && r.error !== 'no clip' && ++whisperState.fails >= 3) { whisperState.failed = true; whisperState.err = r.error; }
+        return go(wsText, 'webspeech');
+      }
+      whisperState.fails = 0; asr.whisperText = r.text; asr.whisperMs = r.ms;
+      if (wordCount(r.text) < 0.5 * wordCount(wsText)) { asr.why = 'Whisper heard far fewer words than browser speech; used browser speech'; return go(wsText, 'webspeech'); }
+      if (settings.strictAsr === 'either') {
+        var ew = G.gradeStrict(r.text, card.text).summary.errors, es = G.gradeStrict(wsText, card.text).summary.errors;
+        asr.why = 'either: Whisper ' + ew + ' error(s), browser speech ' + es;
+        return go(es < ew ? wsText : r.text, es < ew ? 'webspeech' : 'whisper');
+      }
+      go(r.text, 'whisper');
+    });
+  }
+
   function canListen() { return settings.engine === 'whisper' ? Speech.whisperSupported : Speech.webSpeechSupported; }
 
   function startListening() {
@@ -385,7 +470,7 @@
     study.listenStartedAt = Date.now();
     study.sess = Speech.listen({
       engine: settings.engine, lang: settings.lang, silenceMs: settings.silenceMs, model: settings.whisperModel,
-      recordClip: clipWanted(), onClipFailure: noteClipFailure,
+      recordClip: clipWanted(), onClipFailure: noteClipFailure, onClipSuspect: noteClipSuspect,
       onInterim: function (t) { study.interim = t; var n = document.getElementById('interim'); if (n) n.textContent = t || '…'; },
       onState: function (s, p) {
         if (s === 'model') {
@@ -407,6 +492,9 @@
           return;
         }
         study.idleRetries = 0;
+        clipState.suspects = 0;   // a recognised attempt: the earlier quiet listens were stalls, not a mic conflict
+        var hc = currentCard();
+        if (hc && settings.engine !== 'whisper' && meta && meta.clip && hybridOn() && attemptKind(hc) !== 'block') { hybridGrade(hc, text, meta); return; }
         gradeAttempt(text, settings.engine, meta);
       },
       onError: function (m, info) {
@@ -513,16 +601,28 @@
     // Strict kinds (review, correction, endless, practice): one result, shown inline, then auto-advance.
     var d = G.gradeStrict(text, card.text, []);
     var r = { kind: kind, text: text, diff: d, overridden: [], committed: false, via: via, peeked: study.hint >= 2, stamp: Date.now(), taps: 0 };
+    r.trNotes = translationNotesFor(card, d.ops);
+    var acc = d.summary.accepted;
     r.dbgId = openDebugRecord(card, kind, text, via, meta, {
       diff: sumOps(d.ops),
-      score: { mode: 'strict', errors: d.summary.errors, flagged: d.summary.flagged, missed: d.summary.missed, extra: d.summary.extra, sub: d.summary.sub, heardWords: d.heardWords, targetWords: d.targetWords },
+      translationNotes: r.trNotes.length ? r.trNotes : undefined,
+      score: { mode: 'strict', errors: d.summary.errors, flagged: d.summary.flagged, accepted: acc, missed: d.summary.missed, extra: d.summary.extra, sub: d.summary.sub, heardWords: d.heardWords, targetWords: d.targetWords },
       thresholds: { mode: 'strict', maxErrors: 0 },
-      decision: { pass: d.pass, why: d.pass ? 'every word matched' : d.summary.errors + ' word(s) off: missed ' + d.summary.missed + ', extra ' + d.summary.extra + ', swapped ' + d.summary.sub } });
+      decision: { pass: d.pass, why: d.pass ? (acc ? 'every word matched; ' + acc + ' sound-alike or differently-split word(s) counted as correct' : 'every word matched') : d.summary.errors + ' word(s) off: missed ' + d.summary.missed + ', extra ' + d.summary.extra + ', swapped ' + d.summary.sub + (acc ? '; ' + acc + ' sound-alike(s) counted as correct' : '') } });
     study.result = r;
     playGradeSound(d.pass);
     if (d.pass) { commitResult(); r.markIdx = addMark(markKind(card)); }
     renderStudy();
-    study.timer = setTimeout(autoAdvance, d.pass ? REVIEW_PASS_HOLD_MS : FAIL_HOLD_MS);
+    // A pass that leaned on a sound-alike stays up a little longer so the accepted word can be read.
+    study.timer = setTimeout(autoAdvance, d.pass ? REVIEW_PASS_HOLD_MS + (acc ? ACCEPTED_HOLD_MS : 0) : FAIL_HOLD_MS + (r.trNotes.length ? 1500 : 0));
+  }
+
+  /** Misses that are the other translation's wording (NIV vs ESV). Informational only: they still count as misses. */
+  function translationNotesFor(card, ops) {
+    try {
+      var tn = window.TRANSLATION_NOTES || {}, entry = tn[card.ref];
+      return G.translationNotes(ops, entry, card.translation);
+    } catch (e) { return []; }
   }
 
   function currentSummary() { var r = study.result; return G.summarize(r.diff.ops, r.overridden); }
@@ -555,7 +655,7 @@
     var sum = currentSummary(), pass = sum.pass, t = today();
     var ovWords = r.diff.ops.filter(function (o) { return r.overridden.indexOf(o.id) >= 0; })
       .map(function (o) { return (o.target || o.heard) + (o.heard && o.target && o.heard !== o.target ? ' (heard "' + o.heard + '")' : ''); });
-    var detail = 'missed ' + sum.missed + ', extra ' + sum.extra + ', swapped ' + sum.sub + (r.peeked ? ', peeked' : '');
+    var detail = 'missed ' + sum.missed + ', extra ' + sum.extra + ', swapped ' + sum.sub + (sum.accepted ? ', accepted ' + sum.accepted : '') + (r.peeked ? ', peeked' : '');
     if (r.kind === 'review') {
       var out = S.recordReview(card, t, pass, schedCfg());
       replaceCard(out.card);
@@ -577,7 +677,7 @@
       errors: sum.errors, overridden: ovWords, detail: detail, via: r.via }, {
       overrides: ovOps, overrideTaps: r.taps || 0,
       final: { pass: pass, errors: sum.errors, overridden: sum.overridden },
-      decision: { pass: pass, why: pass ? (ovOps.length ? 'passed after ' + ovOps.length + ' flagged word(s) were marked as recognizer mistakes' : 'every word matched') : sum.errors + ' word(s) off: missed ' + sum.missed + ', extra ' + sum.extra + ', swapped ' + sum.sub } });
+      decision: { pass: pass, why: pass ? (ovOps.length ? 'passed after ' + ovOps.length + ' flagged word(s) were marked as recognizer mistakes' : sum.accepted ? 'every word matched; ' + sum.accepted + ' sound-alike or differently-split word(s) counted as correct' : 'every word matched') : sum.errors + ' word(s) off: missed ' + sum.missed + ', extra ' + sum.extra + ', swapped ' + sum.sub + (sum.accepted ? '; ' + sum.accepted + ' sound-alike(s) counted as correct' : '') } });
   }
 
   function nextPressed() {
@@ -1021,6 +1121,11 @@
     return { key: 'prompt', build: function () { return h('p', { class: 'verse dim prompt' }, 'Recite from memory.'); } };
   }
 
+  function acceptedText(r) {
+    var list = r.diff.ops.filter(function (o) { return o.type === 'accepted' && !o.part; }).map(function (o) { return '\u201c' + o.heard + '\u201d for \u201c' + String(o.target).replace(/[^\p{L}\p{N}' -]/gu, '') + '\u201d'; });
+    return 'Counted as correct: ' + list.join(', ') + '. Sounds the same.';
+  }
+
   function updateRecite(card) {
     var n = rv, t = today(), cfg = schedCfg();
     var settling = study.mode === 'result' && !!study.result;
@@ -1061,7 +1166,7 @@
     updateMarks(n);
 
     // Prompt slot: hidden-verse prompt, hint, or (briefly, on a miss) the word-diff. Never the verse while listening.
-    var pr = promptFor(card, r, failing && !blockFail);
+    var pr = promptFor(card, r, (failing && !blockFail) || (settling && !!sum && sum.accepted > 0));
     if (pr.key !== n.promptKey) { n.promptKey = pr.key; clear(n.prompt); n.prompt.appendChild(pr.build()); }
 
     // Orb: one fixed-size control; only colour, icon and label change.
@@ -1072,7 +1177,8 @@
       if (blockFail) { st = 'bad'; label = 'Not counted'; icn = 'cross'; }
       else if (failing) { st = 'bad'; label = 'Not verbatim'; icn = 'cross'; }
       else { st = 'ok'; label = 'Correct'; icn = 'check'; }
-    } else if (study.mode === 'listening') { st = 'live'; label = 'Listening. Tap when done'; icn = 'mic'; }
+    } else if (study.mode === 'listening' && study.checking) { st = 'live'; label = 'Checking…'; icn = 'mic'; }
+    else if (study.mode === 'listening') { st = 'live'; label = 'Listening. Tap when done'; icn = 'mic'; }
     else if (study.paused) { st = 'paused'; label = 'Paused. Tap to continue'; icn = 'mic'; }
     else { st = 'idle'; label = 'Tap to recite'; icn = 'mic'; }
     n.orb.className = 'btn mic orb rorb is-' + st;
@@ -1086,6 +1192,7 @@
     if (study.mode === 'listening') { stext = study.interim || study.note || ''; if (!study.interim && study.note) sc += ' note'; }
     else if (blockFail) { stext = shortReason(r.loose && r.loose.reasons); sc += ' bad'; }
     else if (failing) { stext = sum.errors + ' error' + (sum.errors > 1 ? 's' : '') + ': ' + sum.missed + ' missed, ' + sum.extra + ' extra, ' + sum.sub + ' swapped. Tap a flagged word if the mic misheard.'; sc += ' bad'; }
+    else if (settling && sum && sum.accepted > 0) { stext = acceptedText(r); sc += ' note'; }
     else if (study.note) { stext = study.note; sc += ' note'; }
     else if (study.msg) { stext = study.msg; sc += ' msg'; }
     n.status.className = sc; n.status.textContent = stext;
@@ -1113,6 +1220,15 @@
     r.diff.ops.forEach(function (o) {
       var ov = r.overridden.indexOf(o.id) >= 0, st = 'animation-delay:' + Math.min(n++, 34) * 38 + 'ms';
       if (o.type === 'match') { wrap.appendChild(h('span', { class: 'w ok', style: st }, o.target)); wrap.appendChild(document.createTextNode(' ')); return; }
+      if (o.type === 'accepted') {
+        // Counted as correct, but never hidden: it shows what was heard so a wrong acceptance is easy to spot.
+        var alabel = 'Heard "' + o.heard + '", counted as "' + String(o.target).replace(/[^\p{L}\p{N}' -]/gu, '') + '"' + (o.kind === 'compound' ? ' (same sounds, split differently)' : ' (sounds the same)');
+        var as = h('span', { class: 'w ok acc', style: st, title: alabel, 'aria-label': alabel });
+        if (!o.part) as.appendChild(h('small', null, o.heard));
+        else as.classList.add('part');
+        as.appendChild(document.createTextNode(o.target));
+        wrap.appendChild(as); wrap.appendChild(document.createTextNode(' ')); return;
+      }
       var cls = 'w bad ' + o.type + (ov ? ' ov' : '');
       var label = o.type === 'missed' ? 'Missed: ' + o.target : o.type === 'extra' ? 'Extra word: ' + o.heard : 'Said "' + o.heard + '" instead of "' + o.target + '"';
       var span = h('button', { class: cls, style: st, title: label + (ov ? ' — marked as recognizer error' : ' — tap to mark as recognizer error'), 'aria-label': label,
@@ -1122,7 +1238,13 @@
       else span.appendChild(document.createTextNode(o.heard));
       wrap.appendChild(span); wrap.appendChild(document.createTextNode(' '));
     });
-    return wrap;
+    var seen = {}, notes = (r.trNotes || []).filter(function (x) { return r.overridden.indexOf(x.id) < 0 && !seen[x.word + x.translation] && (seen[x.word + x.translation] = 1); });
+    if (!notes.length) return wrap;
+    var box = h('div', { class: 'diffbox' }, wrap);
+    notes.forEach(function (x) {
+      box.appendChild(h('p', { class: 'trnote' }, '\u201c' + x.word + '\u201d is the ' + x.translation + ' wording. This card is ' + (currentCard() && currentCard().translation || 'the other translation') + ', so it still counts as a miss.'));
+    });
+    return box;
   }
 
   // ---------- Verses view ----------
@@ -1262,7 +1384,7 @@
     });
   }
   function exportMeta() {
-    return { appVersion: APP_VERSION, userAgent: navigator.userAgent, engine: settings.engine, lang: settings.lang, saveClips: settings.saveClips !== false, resultsLog: log,
+    return { appVersion: APP_VERSION, userAgent: navigator.userAgent, engine: settings.engine, strictAsr: settings.strictAsr, strictModel: settings.strictModel, lang: settings.lang, saveClips: settings.saveClips !== false, resultsLog: log,
       clipsOffThisSession: clipState.off ? clipState.reason : null,
       thresholds: { simMin: settings.simMin, lenMin: settings.lenMin, lenMax: settings.lenMax, silenceMs: settings.silenceMs, correctRepeats: settings.correctRepeats },
       retention: DebugLog.LIMITS };
@@ -1299,7 +1421,8 @@
       return h('input', { type: 'number', min: min, max: max, step: step, value: settings[key], onchange: function (e) { var v = parseFloat(e.target.value); if (!isNaN(v)) { settings[key] = v; saveSettings(); } } });
     }
     function sel(key, opts) {
-      return h('select', { onchange: function (e) { var v = e.target.value; settings[key] = (typeof settings[key] === 'number') ? parseFloat(v) : v; saveSettings(); } },
+      return h('select', { onchange: function (e) { var v = e.target.value; settings[key] = (typeof settings[key] === 'number') ? parseFloat(v) : v; saveSettings();
+        if (key === 'strictAsr' || key === 'strictModel' || key === 'engine') { whisperState.failed = false; whisperState.fails = 0; whisperState.phase = Speech.whisperReady(settings.strictModel) ? 'ready' : 'idle'; preloadGradingModel(true); if (key !== 'strictModel') renderSettings(); } } },
         opts.map(function (o) { var op = h('option', { value: o[0] }, o[1]); if (String(settings[key]) === String(o[0])) op.selected = true; return op; }));
     }
     function chk(key, after) { return h('input', { type: 'checkbox', checked: key === 'saveClips' ? settings[key] !== false : settings[key], onchange: function (e) { settings[key] = e.target.checked; saveSettings(); if (after) after(e.target.checked); } }); }
@@ -1309,6 +1432,12 @@
       ' · Whisper (in-browser): ' + (Speech.whisperSupported ? 'can record ✓' : 'no microphone API')));
     cur.appendChild(row('Engine', sel('engine', [['webspeech', 'Browser speech (Web Speech API)'], ['whisper', 'Whisper in browser (transformers.js)']]),
       'Whisper downloads ~40–150 MB from a CDN on first use, then runs offline. Audio never leaves your device.'));
+    if (settings.engine !== 'whisper') {
+      cur.appendChild(row('Grade Review and Endless with', sel('strictAsr', [['whisper', 'Whisper (re-reads the recording)'], ['either', 'Whisper or browser speech, whichever is cleaner'], ['webspeech', 'Browser speech only']]),
+        'Browser speech still shows your words live. After you finish, Whisper re-reads the recording on your device and that is what gets graded. If Whisper is not ready or fails, browser speech grades as before. New Verses (the 5-day sequence) always uses browser speech.'));
+      cur.appendChild(row('Whisper model for grading', sel('strictModel', [['Xenova/whisper-base.en', 'base.en (accurate, ~75 MB)'], ['Xenova/whisper-tiny.en', 'tiny.en (faster, ~40 MB, less accurate)']])));
+      cur.appendChild(h('p', { class: 'dim small', id: 'wgstat' }, whisperStatusText()));
+    }
     cur.appendChild(row('Whisper model', sel('whisperModel', [['Xenova/whisper-tiny.en', 'tiny.en (fast, ~40 MB)'], ['Xenova/whisper-base.en', 'base.en (more accurate, ~75 MB)']])));
     var st = h('span', { class: 'dim small', id: 'wstat' });
     cur.appendChild(h('div', { class: 'actions row' }, h('button', { class: 'btn', onclick: function () {
@@ -1455,11 +1584,14 @@
     startEndless: startEndless, stopEndless: stopEndless,
     endlessResume: function () { return Store.loadEndlessResume(isDemo()); },
     debug: {
-      clipState: clipState, version: APP_VERSION, lastError: function () { return DebugLog.lastError(); },
+      clipState: clipState, whisperState: whisperState, fakeWhisper: function (fn) { asrStub = fn || null; whisperState.failed = false; whisperState.fails = 0; },
+      suspect: noteClipSuspect, version: APP_VERSION, lastError: function () { return DebugLog.lastError(); },
       buildExport: function () { return DebugLog.buildExport(exportMeta()); },
       exportDebug: function () { var m = document.createElement('p'), r = document.createElement('div'); return exportDebug(m, r).then(function () { return m.textContent; }); }
     }
   };
   DebugLog.prune();
   setTab();
+  // Warm the grading model shortly after launch so the first Review attempt does not wait on a download.
+  if (!window.__smNoPreload) setTimeout(function () { try { preloadGradingModel(false); } catch (e) {} }, 4000);
 })();

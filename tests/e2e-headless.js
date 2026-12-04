@@ -1,0 +1,191 @@
+/* Headless Chrome smoke/e2e test (no deps; talks CDP over Node's built-in WebSocket).
+   Usage: node tests/e2e-headless.js [url]   (serve the folder first, e.g. python3 -m http.server 8765) */
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const URL_ = process.argv[2] || 'http://127.0.0.1:8765/index.html';
+const CHROME = ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(p => fs.existsSync(p));
+const PORT = 9333 + Math.floor(Math.random() * 500);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let fails = 0;
+const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
+
+(async () => {
+  const dir = fs.mkdtempSync('/tmp/sm-chrome-');
+  const ch = spawn(CHROME, ['--headless=new', '--no-sandbox', '--disable-gpu', `--remote-debugging-port=${PORT}`, `--user-data-dir=${dir}`, 'about:blank'], { stdio: 'ignore' });
+  let targets;
+  for (let i = 0; i < 50; i++) { try { targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json(); if (targets.length) break; } catch (e) {} await sleep(200); }
+  const ws = new WebSocket(targets.find(t => t.type === 'page').webSocketDebuggerUrl);
+  await new Promise(r => ws.addEventListener('open', r));
+  let id = 0; const pending = {}; const errors = [];
+  ws.addEventListener('message', m => {
+    const d = JSON.parse(m.data);
+    if (d.id && pending[d.id]) { pending[d.id](d); delete pending[d.id]; }
+    if (d.method === 'Runtime.exceptionThrown') errors.push('exception: ' + (d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text));
+    if (d.method === 'Runtime.consoleAPICalled' && d.params.type === 'error') errors.push('console.error: ' + d.params.args.map(a => a.value || a.description).join(' '));
+    if (d.method === 'Log.entryAdded' && d.params.entry.level === 'error') errors.push('log: ' + d.params.entry.text + ' ' + (d.params.entry.url || ''));
+  });
+  const send = (method, params = {}) => new Promise(r => { const i = ++id; pending[i] = r; ws.send(JSON.stringify({ id: i, method, params })); });
+  const ev = async expr => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails)); return r.result.result.value; };
+  await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable');
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    window.__fakeSpeech = { say: null, started: 0 };
+    window.SpeechRecognition = window.webkitSpeechRecognition = function () {
+      const r = this; r.start = () => { __fakeSpeech.started++; setTimeout(() => r.onstart && r.onstart(), 10);
+        const words = (__fakeSpeech.say || '').split(' '); let acc = [];
+        words.forEach((w, i) => setTimeout(() => { if (r._stop) return; acc.push(w);
+          const res = [{ 0: { transcript: acc.join(' ') }, isFinal: i === words.length - 1, length: 1 }]; res.length = 1;
+          r.onresult && r.onresult({ results: res, resultIndex: 0 }); }, 50 + i * 20)); };
+      r.stop = () => { r._stop = true; setTimeout(() => r.onend && r.onend(), 20); };
+      r.abort = () => { r._stop = true; };
+    };` });
+  await send('Page.navigate', { url: URL_ }); await sleep(1500);
+
+  const V = { 3: 'Do nothing from selfish ambition or conceit, but in humility count others more significant than yourselves.' };
+  ok(await ev('document.querySelectorAll("#tabs button").length') === 4, 'tabs rendered');
+  ok(await ev('window.__sm.state().cards.length') === 8, '8 seed cards loaded');
+  ok(await ev('window.__sm.state().cards.every(c=>c.translation==="ESV")'), 'all seeds labelled ESV');
+  ok(/Philippians 2:3/.test(await ev('document.querySelector(".ref").textContent')), 'first card is Philippians 2:3 (big reference shown)');
+  // Today is the home screen; Begin opens the focused recite session.
+  ok(/Good (morning|afternoon|evening)/.test(await ev('document.body.innerText')), 'today: greeting shown');
+  ok(await ev('!!document.querySelector(".hero .begin")') && !(await ev('document.body.classList.contains("in-session")')), 'today: hero card with Begin, tab bar visible');
+  await ev('document.querySelector(".hero .begin").click()');
+  ok(await ev('document.body.classList.contains("in-session")') && !!(await ev('document.querySelector(".btn.mic.orb")')), 'Begin opens the full-screen session with the orb button');
+  ok(!(await ev('document.querySelector(".verse") && !document.querySelector(".verse").classList.contains("prompt") && !document.querySelector(".verse").classList.contains("hint")')), 'day-1 block hides the verse text while reciting');
+  ok(/Recite from memory/.test(await ev('document.body.innerText')), 'hidden-verse prompt is shown');
+  await ev('[...document.querySelectorAll("button")].find(b=>/Hint/.test(b.textContent)).click()');
+  ok(await ev('document.querySelector(".verse.hint") && document.querySelector(".verse.hint").textContent.startsWith("D n f")'), 'hint reveals first letters only');
+  await ev('[...document.querySelectorAll("button")].find(b=>/Show verse/.test(b.textContent)).click()');
+  ok(/selfish ambition/.test(await ev('document.querySelector(".verse") && document.querySelector(".verse").textContent')), 'second hint reveals the full verse');
+  // hide it again for the recitation tests
+  await ev('window.__sm.state().study.hint=0; window.__sm.setTab("study")');
+  ok(/Recite from memory/.test(await ev('document.body.innerText')), 'verse hidden again after clearing the hint');
+
+
+  // ---- real mic button path through speech.js (fake Web Speech API, 1.5 s silence timer)
+  await ev('window.__fakeSpeech.say = ' + JSON.stringify(V[3].toLowerCase().replace(/[,.]/g, '')));
+  await ev('window.__sm.state().settings.autoListen=false; document.querySelector(".btn.mic").click()');
+  await sleep(600);
+  ok(await ev('window.__sm.state().study.mode') === 'listening', 'speech: listening state after tapping mic (interim results streaming)');
+  ok(!(await ev('!!document.querySelector(".verse")')) && /Listening/.test(await ev('document.body.innerText')), 'speech: verse text is hidden and the listening orb is shown');
+  await sleep(2600);
+  ok(await ev('window.__sm.state().study.mode') === 'result' && await ev('window.__sm.state().cards[0].blockReps') === 1, 'speech: ends on ~1.5 s silence, graded and counted');
+  await ev('window.__sm.state().cards[0].blockReps=0; window.__sm.nextPressed()');
+  ok(await ev('window.__fakeSpeech.started') === 1, 'speech: recognizer started once');
+  await ev('window.__sm.state().settings.autoListen=true');
+
+  // ---- block phase: loose grading + tally
+  await ev('window.__sm.gradeAttempt("let each of you look not only")');                       // wrong verse
+  ok(await ev('window.__sm.state().cards[0].blockReps') === 0, 'block: wrong verse not counted');
+  await ev('window.__sm.nextPressed()');
+  await ev(`window.__sm.gradeAttempt(${JSON.stringify(V[3].toLowerCase().replace(/[,.]/g, ''))})`);
+  ok(await ev('window.__sm.state().cards[0].blockReps') === 1, 'block: correct recitation counted (1/25)');
+  ok(/1 \/ 25/.test(await ev('document.body.innerText')) || /Counted/.test(await ev('document.body.innerText')), 'block: tally/verdict shown');
+  for (let i = 0; i < 24; i++) { await ev('window.__sm.nextPressed()'); await ev(`window.__sm.gradeAttempt(${JSON.stringify(V[3])})`); }
+  ok(await ev('window.__sm.state().cards[0].blockReps') === 25, 'block: 25 reps reached on day 1');
+  ok(/Day 1 complete/.test(await ev('document.body.innerText')), 'block: day-complete banner');
+  await ev('window.__sm.nextPressed()');
+  ok(await ev('window.__sm.state().study.cardId') !== 'seed-phil2-3', 'block: queue moved on to next card after day complete');
+
+  // ---- demo mode via the real Settings UI, then review phase
+  // real-mode 25-rep progress must survive entering demo
+  const realReps = await ev('window.__sm.state().cards.find(c=>c.ref==="Philippians 2:3").blockReps');
+  ok(realReps === 25, 'pre-demo: real Phil 2:3 still at 25 reps');
+
+  await ev('window.__sm.setTab("settings")');
+  ok(/Demo mode/.test(await ev('document.body.innerText')), 'settings: demo section present');
+  await ev('window.confirm=()=>true; window.__sm.setDemoMode(true, true)');
+  await sleep(200);
+  const stages = await ev(`(()=>{const sm=window.__sm;const t=sm.state();return t.cards.map(c=>{const d=Scheduler.describe(c, Scheduler.today(t.settings.demoDayOffset||0), Object.assign({},Scheduler.CFG,{blockTargets:Scheduler.DEMO_BLOCK_TARGETS}));return c.ref.replace("Philippians ","")+":"+d.stage;}).join(",")})()`);
+  ok(stages === '2:3:block-day-1,2:4:block-day-3,2:5:block-day-5,2:6:daily,2:7:weekly,2:8:monthly,2:9:lifetime,2:10:recovery', 'demo: hardcoded stages: ' + stages);
+  ok(await ev('window.__sm.state().demo') === true, 'demo flag is on');
+  ok(/Block day 1 of 5/.test(await ev('document.body.innerText')) && /Failure recovery/.test(await ev('document.body.innerText')), 'demo: stage labels listed in the demo deck');
+  const rec = await ev('window.__sm.state().cards.find(c=>c.ref==="Philippians 2:10")');
+  ok(rec.pendingCorrection && rec.pendingCorrection.needed === 1 && rec.consecutiveFails === 1, 'demo: 2:10 is in failure recovery and needs 1 correct repeat');
+  // short demo days: 1 rep completes a block day, then auto-advance to the next due card
+  await ev(`(()=>{const c=window.__sm.state().cards.find(x=>x.ref==="Philippians 2:3"); window.__sm.state().study.cardId=c.id; window.__sm.state().study.correction=null; window.__sm.state().study.free=false; window.__sm.setTab("study")})()`);
+  await ev(`window.__sm.gradeAttempt(${JSON.stringify('Do nothing from selfish ambition or conceit, but in humility count others more significant than yourselves.')})`);
+  ok(await ev('window.__sm.state().cards.find(c=>c.ref==="Philippians 2:3").blockReps') === 1, 'demo: day completes after 1 rep, not 25 or 2');
+  ok(/Day 1 complete/.test(await ev('document.body.innerText')), 'demo: day-complete banner after short target');
+  await ev('window.__sm.nextPressed()');
+  ok(await ev('window.__sm.state().cards.find(c=>c.id===window.__sm.state().study.cardId).ref') === 'Philippians 2:4', 'demo: after a finished session, queue moves to the next staged card (2:4)');
+
+  // exit demo: real 25-rep progress is still there
+  await ev('window.__sm.setDemoMode(false)');
+  ok(await ev('window.__sm.state().demo') === false, 'exited demo');
+  ok(await ev('window.__sm.state().cards.find(c=>c.ref==="Philippians 2:3").blockReps') === 25, 'real progress preserved after leaving demo');
+  await ev('window.__sm.setDemoMode(true, true)'); // back into a fresh demo for the review tests
+  await sleep(200);
+  ok(await ev('window.__sm.state().cards.find(c=>c.id===window.__sm.state().study.cardId).ref') === 'Philippians 2:3', 'demo queue starts at 2:3 and walks the 8 cards in order');
+  // jump to a daily-review card (2:6) for the strict-grading tests
+  await ev(`(()=>{const c=window.__sm.state().cards.find(x=>x.ref==="Philippians 2:6"); window.__sm.state().study.cardId=c.id; window.__sm.state().study.correction=null; window.__sm.state().study.free=false; window.__sm.setTab("study")})()`);
+  const rc = await ev('window.__sm.state().cards.find(c=>c.id===window.__sm.state().study.cardId)');
+  ok(rc.ref === 'Philippians 2:6' && rc.phase === 'review', 'review tests run on the daily-review card (2:6)');
+  const target = await ev(`window.SEED_VERSES.find(v=>v.id===${JSON.stringify(rc.id)}).text`);
+  // fail with a swapped word
+  const words = target.split(' '); words[2] = 'banana';
+  await ev(`window.__sm.gradeAttempt(${JSON.stringify(words.join(' '))})`);
+  ok(await ev('!!document.querySelector(".w.bad")'), 'review: flagged word rendered in colour');
+  ok(/Not verbatim/.test(await ev('document.body.innerText')), 'review: strict fail shown');
+  // tap-to-override the flagged word
+  await ev('document.querySelector("button.w.bad").click()');
+  ok(/Perfect/.test(await ev('document.body.innerText')), 'review: override of all flagged words => pass');
+  await ev('window.__sm.nextPressed()');
+  const after = await ev(`window.__sm.state().cards.find(c=>c.id===${JSON.stringify(rc.id)})`);
+  ok(after.due > rc.due && after.consecutiveFails === 0, 'review: pass reschedules (due ' + after.due + ')');
+  const l = await ev('window.__sm.state().log.slice(-1)[0]');
+  ok(l.phase === 'review' && l.grade === 'pass' && l.overridden.length === 1, 'log: entry has phase/grade/overridden');
+
+  // fail twice in a row -> back to block (use 2:7, weekly review, still due)
+  await ev(`(()=>{const c=window.__sm.state().cards.find(x=>x.ref==="Philippians 2:7"); window.__sm.state().study.cardId=c.id; window.__sm.state().study.correction=null; window.__sm.state().study.free=false; window.__sm.setTab("study")})()`);
+  const rc2 = await ev('window.__sm.state().cards.find(c=>c.ref==="Philippians 2:7")');
+  const t2 = await ev(`window.SEED_VERSES.find(v=>v.id===${JSON.stringify(rc2.id)}).text`);
+  await ev('window.__sm.gradeAttempt("totally wrong words here")'); await ev('window.__sm.nextPressed()');
+  ok(await ev('!!window.__sm.state().study.correction' ) && await ev('window.__sm.state().study.correction.needed') === 1, 'review fail: demo requires 1 correct repeat');
+  await ev(`window.__sm.gradeAttempt(${JSON.stringify(t2)})`); await ev('window.__sm.nextPressed()');
+  ok(await ev('window.__sm.state().study.correction') === null, 'review fail: 1 correct repeat clears the correction in demo');
+  const c2 = await ev(`window.__sm.state().cards.find(c=>c.id===${JSON.stringify(rc2.id)})`);
+  ok(c2.consecutiveFails === 1 && c2.phase === 'review', 'review fail: stays in review with 1 consecutive fail');
+  await ev('window.__sm.setTab("settings")'); await ev('[...document.querySelectorAll("button")].find(b=>b.textContent==="+1 day").click()');
+  await ev('window.__sm.setTab("study")');
+  await ev(`(()=>{const sm=window.__sm; return sm.state().study.cardId})()`);
+  let cur = await ev(`(()=>{const sm=window.__sm; sm.state().study.cardId=${JSON.stringify(rc2.id)}; sm.setTab("study"); return sm.state().study.cardId})()`);
+  ok(await ev(`window.__sm.state().cards.find(c=>c.id===${JSON.stringify(rc2.id)}).due`) <= await ev('window.__sm.state().cards[0] && (()=>{const d=new Date();d.setDate(d.getDate()+1);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")})()'), 'card is due after fast-forward');
+  await ev('window.__sm.gradeAttempt("nope")'); await ev('window.__sm.nextPressed()');
+  const c3 = await ev(`window.__sm.state().cards.find(c=>c.id===${JSON.stringify(rc2.id)})`);
+  ok(c3.phase === 'block' && c3.blockDay === 1, '2 consecutive review fails -> back to block day 1 (cur=' + cur + ')');
+
+  // ---- other tabs render, export, SW, manifest
+  for (const t of ['verses', 'log', 'settings']) { await ev(`window.__sm.setTab(${JSON.stringify(t)})`); ok(await ev('document.getElementById("view").children.length') > 2, 'tab renders: ' + t); }
+  await ev('window.__sm.setTab("verses")');
+  await ev(`(()=>{const i=document.querySelectorAll("form input");i[0].value="Psalm 1:1";i[1].value="KJV";document.querySelector("form textarea").value="1 Blessed is the man [a] that walketh not";document.querySelector("form").dispatchEvent(new Event("submit",{cancelable:true}));})()`);
+  const added = await ev('window.__sm.state().cards.find(c=>c.ref==="Psalm 1:1")');
+  ok(added && added.text === 'Blessed is the man that walketh not' && added.phase === 'block', 'paste-your-own verse added & cleaned');
+  ok(await ev('JSON.parse(localStorage.getItem("sm.log")).length') > 10, 'log persisted to localStorage');
+  if (await ev('!!document.querySelector("link[rel=manifest]")')) { const mf = await ev('fetch("manifest.json").then(r=>r.json()).then(j=>j.icons.length)'); ok(mf >= 3, 'manifest.json loads with icons'); }
+  if (/^http:\/\/(127|localhost)/.test(URL_)) {
+    // offline reload
+    await sleep(1200);
+    await send('Network.enable'); await send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+    await send('Page.reload'); await sleep(2000);
+    ok(await ev('document.querySelectorAll("#tabs button").length') === 4 && await ev('typeof window.__sm') === 'object', 'offline: app reloads from service-worker cache');
+    await send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    await sleep(1000);
+    ok(await ev('navigator.serviceWorker.getRegistration().then(r=>!!r)'), 'service worker registered');
+    await sleep(500);
+    ok(await ev('caches.keys().then(k=>k.length>0)'), 'app shell cached for offline');
+  }
+  // ---- redesign checks: close session, demo flag, self-hosted fonts, SW cache version
+  await ev('window.__sm.setDemoMode(true, true)'); await sleep(150);
+  ok(await ev('!document.getElementById("demoflag").hidden') && /Demo/.test(await ev('document.getElementById("demoflag").textContent')), 'demo: DEMO indicator visible in the header');
+  await ev('window.__sm.setTab("study")'); await sleep(100);
+  ok(await ev('!!document.querySelector(".session .demo-flag")'), 'demo: DEMO indicator visible inside the session too');
+  await ev('document.querySelector(".s-close").click()'); await sleep(100);
+  ok(!(await ev('document.body.classList.contains("in-session")')) && await ev('!!document.querySelector(".hero .begin")'), 'closing the session returns to Today');
+  await ev('window.__sm.setDemoMode(false)');
+  ok(await ev('document.fonts.ready.then(()=>document.fonts.check("16px Newsreader") && document.fonts.check("16px Figtree"))'), 'self-hosted Newsreader and Figtree are loaded');
+  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v6"))'), 'service worker cache is sm-v6 (includes fonts)');
+  ok(errors.length === 0, 'no JS errors/console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
+  console.log(fails ? `\n${fails} FAILED` : '\nAll e2e checks passed');
+  ws.close(); ch.kill(); await sleep(300); try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
+  process.exit(fails ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(2); });

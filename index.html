@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Scripture Memory</title>
+<meta name="theme-color" content="#0E0F2E">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Recite-aloud Scripture memorization using Chris Brauns's repeat-to-remember / review-to-retain system.">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Scripture">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-sky="night" data-mood="idle">
+<div class="sky" aria-hidden="true"></div>
+<header id="top"><h1>Scripture Memory</h1><span id="demoflag" class="demo-flag" hidden>Demo</span><span id="today"></span></header>
+<main id="view" aria-live="polite"></main>
+<nav id="tabs" aria-label="Main">
+  <button data-tab="study" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg><span>Today</span></button>
+  <button data-tab="verses"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5C6.5 4.5 9.5 4.5 12 6c2.5-1.5 5.5-1.5 8-.5V19c-2.5-1-5.5-1-8 .5-2.5-1.5-5.5-1.5-8-.5z"/><path d="M12 6v13.5"/></svg><span>Verses</span></button>
+  <button data-tab="log"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18l5-6 4 3 7-9"/><path d="M4 21h16"/></svg><span>Progress</span></button>
+  <button data-tab="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h9M18 7h1M5 17h1M10 17h9"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Settings</span></button>
+</nav>
+<noscript>This app needs JavaScript.</noscript>
+<script src="grading.js"></script>
+<script src="scheduler.js"></script>
+<script src="seeds.js"></script>
+<script src="store.js"></script>
+<script src="speech.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

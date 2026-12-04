@@ -1,0 +1,98 @@
+# Scripture Memory (prototype PWA)
+
+Recite-aloud Scripture memorization following Chris Brauns's
+["The System I Use for Long Term Scripture Memorization"](https://chrisbrauns.com/2015/11/system-long-term-scripture-memorization/) (Nov 2015).
+Plain HTML/CSS/JS, **no build step**, no accounts, no server. Data stays in the browser (localStorage).
+
+## Run it
+```
+cd scripture-memory
+python3 -m http.server 8765        # then open http://localhost:8765  (localhost counts as secure: mic works)
+npm test                           # or: node --test tests/grading.test.js tests/scheduler.test.js
+node tests/e2e-headless.js         # headless-Chrome smoke test (needs the server above + Chrome)
+node make-standalone.js            # rebuilds standalone.html (single file)
+```
+`standalone.html` is one self-contained file (no service worker / manifest) — handy for a quick look or a
+drop-in upload; use the folder version for install-to-home-screen and offline support.
+
+## Files
+| file | purpose |
+|---|---|
+| `index.html`, `style.css`, `app.js` | UI (Study / Verses / Log / Settings) |
+| `grading.js` | **pure** grading: normalize, loose (block) grade, strict word-level Levenshtein diff, overrides |
+| `scheduler.js` | **pure** card state: block tally/days, review taper, fail rules, demo spread |
+| `speech.js` | Web Speech API engine + optional in-browser Whisper (transformers.js from CDN) |
+| `store.js` | localStorage wrapper + default settings |
+| `seeds.js` | 8 seed verses: ESV Philippians 2:3–10, one card each |
+| `sw.js`, `manifest.json`, `icons/` | PWA offline shell + install metadata |
+| `tests/` | `grading.test.js`, `scheduler.test.js` (Node), `e2e-headless.js` (Chrome via CDP) |
+
+## Method as implemented
+* **Block phase (repeat to remember):** day 1–5 targets 25/20/15/10/5 reps (75 total; **1 rep/day in Demo mode**). A rep counts only if the
+  loose grade passes: word-overlap `2·LCS/(heard+target) ≥ 0.6` **and** length ratio 0.75–1.25. The verse is hidden
+  while you recite (use **Hint** for first letters or the full verse). After a miss, and during failure-recovery
+  repeats, the correct text is shown so you can fix it. A short chime plays on pass, a lower tone on fail.
+  The next day opens only on a new calendar day. Finishing day 5 graduates the card to review.
+* **Review phase (review to retain):** strict, word-for-word diff (case, punctuation, LORD/Lord ignored; digits→words;
+  um/uh ignored). Missed / extra / swapped words are coloured; tap a flagged word to mark it a *recognizer error*.
+  Pass = 0 un-overridden errors. Next due = taper by days since entering review.
+* **Taper:** daily 0–59 days · weekly to day 424 · monthly to day 1519 · then every 120 days.
+* **Fail:** correct text shown, say it correctly 3× (setting: 2 or 3), due again tomorrow; if it was past the daily
+  stage it resets to the daily stage. **2 consecutive fails → back to block day 1.** "Really struggling?" restarts block manually.
+* **Demo / fast-forward** (Settings): spreads the 8 seeds across block days 1/2/4/5 and review daily/weekly/monthly/lifetime;
+  +1/+7/+60-day buttons move the app clock.
+
+## Demo mode
+Demo mode is a **separate deck and log** from your real progress. Turning it on (or tapping Reset) reseeds the 8
+Philippians 2:3–10 cards into hardcoded stages so every stage can be tested immediately, with no fast-forward:
+
+| Verse | Stage |
+|---|---|
+| Philippians 2:3 | Block day 1 |
+| Philippians 2:4 | Block day 3 |
+| Philippians 2:5 | Block day 5 |
+| Philippians 2:6 | Daily review (due now) |
+| Philippians 2:7 | Weekly review (due now) |
+| Philippians 2:8 | Monthly review (due now) |
+| Philippians 2:9 | Every 4 months / “for life” (due now) |
+| Philippians 2:10 | Failure recovery (needs correct repeats) |
+
+Each card’s stage label is shown on the card and in the demo deck list. Every required count is 1 (one recitation
+per block day, one correct repeat after a miss) so you can walk through all 8 cards in verse order. Finishing a
+card jumps to the next due card. Saved demo decks are reseeded when the demo seed version changes. Exiting demo
+returns you to your real verses and schedule, unchanged.
+
+## Tiebreaker decisions
+See the "Judgment calls" list in Settings → About, summarized: daily=60 d, monthly=3 y, "2–3×/yr"=every 120 d; a missed
+block day continues rather than skips; failed block reps don't count; failed review → daily stage reset (only if beyond daily);
+correction repeats are graded strictly but never touch the schedule; consecutive fails counted per graded review attempt.
+
+## Known limits
+* **Web Speech API**: Chrome/Edge/Safari (incl. iOS Safari) only — **not Firefox**. Chrome sends audio to Google's servers;
+  iOS may use Apple's servers unless on-device. Needs HTTPS (or localhost) and mic + speech permission.
+* **iOS home-screen (standalone) PWAs** have historically been flaky with `webkitSpeechRecognition` (permission re-prompts,
+  sessions that stop early). If it misbehaves, use Safari in a normal tab, the Whisper engine, or "Type it".
+* Auto-start listening between cards uses no fresh user tap; iOS may refuse → tap the mic button (the app falls back gracefully).
+* Recognizers "clean up" speech (drop repeats, fix grammar, mis-hear names) → strict review will sometimes flag correct
+  recitations; that's what tap-to-override is for. Overridden words are logged.
+* **Whisper mode**: first use downloads the library from jsDelivr and the model (~40 MB tiny.en / ~75 MB base.en) from
+  Hugging Face, then caches it (works offline afterwards). Model load + inference verified in headless Chrome; the
+  microphone→MediaRecorder→transcribe path could not be tested without a real mic. Whisper may add punctuation/numerals (handled by normalization).
+* One mic session per *card* for Web Speech (the API has no persistent stream); for Whisper the mic stream is kept open for the study session.
+* ESV text is for personal use only (© Crossway). English only in v1. localStorage can be cleared by the browser —
+  use Log → Export JSON regularly.
+
+## Hosting on HTTPS (mic requires it; `localhost` is exempt)
+Any static host works — upload the folder contents (`index.html`, `*.js`, `sw.js`, `manifest.json`, `style.css`, `icons/`):
+* **Netlify Drop** — go to app.netlify.com/drop, drag the `scripture-memory` folder in → you get an `https://….netlify.app` URL immediately.
+* **GitHub Pages** — create a repo, upload these files to its root, Settings → Pages → deploy from `main` / root → `https://<user>.github.io/<repo>/`.
+* **Cloudflare Pages / Vercel** — "Direct upload" the folder.
+Then on the phone: open the URL in Safari (iOS) or Chrome (Android) → Share / ⋮ → **Add to Home Screen**.
+(Everything uses relative paths, so it also works under a sub-path like `/<repo>/`.)
+
+## Look and feel ("Vespers", v6)
+A calm, dark, devotional redesign inspired by prayer-app sessions (not copying any brand). Design plan and the review
+of it are in `DESIGN.md`. Fonts are self-hosted under `fonts/` (Newsreader and Figtree, SIL Open Font License, with
+license texts) and cached by the service worker, so the app looks the same offline. The page background is a CSS-only
+sky that follows the clock (dawn, day, dusk, night). Structure: Today (greeting, next verse, up next, this week),
+a full-screen recite session with a breathing orb, Verses, Progress, Settings. Behavior is unchanged.

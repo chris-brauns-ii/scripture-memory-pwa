@@ -1,0 +1,131 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const S = require('../scheduler.js');
+
+const T0 = '2026-12-03';
+const fresh = () => S.makeCard({ id: 'x', ref: 'Philippians 2:3', text: 'a b c' }, T0);
+
+test('block: 25/20/15/10/5 targets, 75 total', () => {
+  assert.deepEqual(S.BLOCK_TARGETS, [25, 20, 15, 10, 5]);
+  assert.equal(S.BLOCK_TARGETS.reduce((a, b) => a + b), 75);
+});
+test('block: failed reps do not count; passed reps tally; day completes at target', () => {
+  let c = fresh();
+  assert.equal(S.recordBlockRep(c, T0, false).counted, false);
+  let r;
+  for (let i = 0; i < 25; i++) { r = S.recordBlockRep(c, T0, true); c = r.card; }
+  assert.equal(c.blockReps, 25); assert.equal(r.dayComplete, true); assert.equal(r.graduated, false);
+  assert.equal(S.isDue(c, T0), false);              // done for today
+});
+test('block: day advances only on a new calendar day', () => {
+  let c = fresh(); c.blockReps = 25;
+  assert.equal(S.syncBlock(c, T0).blockDay, 1);
+  const n = S.syncBlock(c, S.addDays(T0, 1));
+  assert.equal(n.blockDay, 2); assert.equal(n.blockReps, 0);
+  assert.equal(S.isDue(c, S.addDays(T0, 1)), true);
+});
+test('block: an unfinished day is continued, not skipped', () => {
+  let c = fresh(); c.blockReps = 10;
+  const n = S.syncBlock(c, S.addDays(T0, 3));
+  assert.equal(n.blockDay, 1); assert.equal(n.blockReps, 10);
+});
+test('block: finishing day 5 graduates to review, first review due next day', () => {
+  let c = fresh(); c.blockDay = 5; c.blockReps = 4; c.blockDate = T0;
+  const r = S.recordBlockRep(c, T0, true);
+  assert.equal(r.graduated, true); assert.equal(r.card.phase, 'review');
+  assert.equal(r.card.reviewStart, T0); assert.equal(r.card.due, S.addDays(T0, 1));
+});
+test('taper: stage boundaries and intervals (daily 60d, weekly 1y, monthly 3y, then every 4 months)', () => {
+  assert.equal(S.stageFor(0), 'daily'); assert.equal(S.stageFor(59), 'daily');
+  assert.equal(S.stageFor(60), 'weekly'); assert.equal(S.stageFor(424), 'weekly');
+  assert.equal(S.stageFor(425), 'monthly'); assert.equal(S.stageFor(1519), 'monthly');
+  assert.equal(S.stageFor(1520), 'lifetime');
+  assert.deepEqual([0, 60, 425, 1520].map(d => S.intervalFor(d)), [1, 7, 30, 120]);
+});
+function reviewCard(daysIn, extra) {
+  return Object.assign(fresh(), { phase: 'review', reviewStart: S.addDays(T0, -daysIn), due: T0, blockDay: 5 }, extra || {});
+}
+test('review pass: due date follows the taper by days since entering review', () => {
+  assert.equal(S.recordReview(reviewCard(3), T0, true).card.due, S.addDays(T0, 1));
+  assert.equal(S.recordReview(reviewCard(100), T0, true).card.due, S.addDays(T0, 7));
+  assert.equal(S.recordReview(reviewCard(600), T0, true).card.due, S.addDays(T0, 30));
+  assert.equal(S.recordReview(reviewCard(1600), T0, true).card.due, S.addDays(T0, 120));
+});
+test('review fail: due tomorrow; weekly+ resets to daily stage; daily stays', () => {
+  const a = S.recordReview(reviewCard(100), T0, false);
+  assert.equal(a.card.due, S.addDays(T0, 1)); assert.equal(a.card.reviewStart, T0); assert.equal(a.card.consecutiveFails, 1);
+  assert.equal(S.stageFor(0), 'daily');
+  const b = S.recordReview(reviewCard(10), T0, false);
+  assert.equal(b.card.reviewStart, S.addDays(T0, -10));
+});
+test('review: 2 consecutive fails send the card back to block day 1; a pass in between resets the count', () => {
+  const f1 = S.recordReview(reviewCard(10), T0, false);
+  const f2 = S.recordReview(f1.card, S.addDays(T0, 1), false);
+  assert.equal(f2.backToBlock, true); assert.equal(f2.card.phase, 'block'); assert.equal(f2.card.blockDay, 1);
+  assert.equal(f2.card.blockReps, 0); assert.equal(f2.card.relearns, 1);
+  const p = S.recordReview(f1.card, S.addDays(T0, 1), true);
+  const f3 = S.recordReview(p.card, S.addDays(T0, 2), false);
+  assert.equal(f3.backToBlock, false); assert.equal(f3.card.consecutiveFails, 1);
+});
+test('isDue for review cards', () => {
+  const c = reviewCard(5, { due: S.addDays(T0, 2) });
+  assert.equal(S.isDue(c, T0), false); assert.equal(S.isDue(c, S.addDays(T0, 2)), true);
+});
+test('demoSpread hardcodes Philippians 2:3–10 into distinct stages, all due now', () => {
+  const seeds = [3, 4, 5, 6, 7, 8, 9, 10].map(v => ({ id: 's' + v, ref: 'Philippians 2:' + v, text: 'x' }));
+  const cards = S.demoSpread(seeds, T0);
+  assert.equal(cards.length, 8);
+  assert.deepEqual(cards.map(c => c.phase + ':' + (c.phase === 'block' ? c.blockDay : S.describe(c, T0).stage)),
+    ['block:1', 'block:3', 'block:5', 'review:daily', 'review:weekly', 'review:monthly', 'review:lifetime', 'review:recovery']);
+  assert.ok(cards.every(c => S.isDue(c, T0)));
+  assert.equal(cards[0].blockReps, 0);
+  assert.equal(cards[7].consecutiveFails, 1);
+  assert.deepEqual(cards[7].pendingCorrection, { needed: 1, done: 0 });
+  assert.equal(S.describe(cards[0], T0).label, 'Block day 1 of 5');
+  assert.equal(S.describe(cards[3], T0).label, 'Daily review');
+  assert.equal(S.describe(cards[4], T0).label, 'Weekly review');
+  assert.equal(S.describe(cards[5], T0).label, 'Monthly review');
+  assert.equal(S.describe(cards[6], T0).label, 'Every 4 months');
+  assert.equal(S.describe(cards[7], T0).label, 'Failure recovery');
+});
+test('demo block targets are 1 rep/day; real targets stay 25/20/15/10/5', () => {
+  const demoCfg = Object.assign({}, S.CFG, { blockTargets: S.DEMO_BLOCK_TARGETS, correctRepeats: S.DEMO_CORRECT_REPEATS });
+  const c = S.makeCard({ id: 'x', ref: 'Philippians 2:3', text: 'a' }, T0);
+  assert.equal(S.blockTarget(c), 25);
+  assert.equal(S.blockTarget(c, demoCfg), 1);
+  const r = S.recordBlockRep(c, T0, true, demoCfg);
+  assert.equal(r.dayComplete, true); assert.equal(r.graduated, false); assert.equal(r.card.blockReps, 1);
+  assert.deepEqual(S.DEMO_BLOCK_TARGETS, [1, 1, 1, 1, 1]);
+  assert.equal(S.DEMO_CORRECT_REPEATS, 1);
+});
+test('demo review fail requires only 1 correct repeat', () => {
+  const demoCfg = Object.assign({}, S.CFG, { blockTargets: S.DEMO_BLOCK_TARGETS, correctRepeats: S.DEMO_CORRECT_REPEATS });
+  const rc = Object.assign(S.makeCard({ id: 'x', ref: 'Philippians 2:6', text: 'a' }, T0), {
+    phase: 'review', reviewStart: S.addDays(T0, -3), due: T0, blockDay: 5
+  });
+  const f = S.recordReview(rc, T0, false, demoCfg);
+  assert.deepEqual(f.card.pendingCorrection, { needed: 1, done: 0 });
+  const a = S.recordCorrection(f.card, true);
+  assert.equal(a.finished, true); assert.equal(a.card.pendingCorrection, null);
+});
+test('pendingCorrection is set on a review fail and cleared after the required correct repeats', () => {
+  const rc = Object.assign(S.makeCard({ id: 'x', ref: 'Philippians 2:6', text: 'a' }, T0), {
+    phase: 'review', reviewStart: S.addDays(T0, -3), due: T0, blockDay: 5
+  });
+  const f = S.recordReview(rc, T0, false);
+  assert.deepEqual(f.card.pendingCorrection, { needed: 3, done: 0 });
+  const a = S.recordCorrection(f.card, true);
+  const b = S.recordCorrection(a.card, true);
+  const c = S.recordCorrection(b.card, true);
+  assert.equal(c.finished, true); assert.equal(c.card.pendingCorrection, null);
+});
+
+test('seed verses: 8 separate ESV cards, Philippians 2:3-10, text verified against esv.org/biblegateway', () => {
+  global.window = {}; delete require.cache[require.resolve('../seeds.js')];
+  require('../seeds.js');
+  const seeds = global.window.SEED_VERSES, verified = require('./esv-verified.json');
+  assert.equal(seeds.length, 8);
+  assert.deepEqual(seeds.map(s => s.ref), [3, 4, 5, 6, 7, 8, 9, 10].map(v => 'Philippians 2:' + v));
+  assert.ok(seeds.every(s => s.translation === 'ESV'));
+  assert.deepEqual(seeds, verified);
+});

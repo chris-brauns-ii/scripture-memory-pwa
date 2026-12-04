@@ -38,6 +38,64 @@
 
   function saveCards() { Store.saveCards(cards, isDemo()); }
   function saveLog() { Store.saveLog(log, isDemo()); }
+
+  // ---------- debug log (on-device, IndexedDB) ----------
+  // One record per recite attempt, written at the same moments the existing results log is. Recording never touches grading,
+  // scheduling or the UI: every write is asynchronous, queued and failure-tolerant.
+  var APP_VERSION = 'sm-v15';
+  var SESSION_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  var VOICE_RMS = 0.02;
+  var clipState = { off: false, reason: '' };   // set when a recorder failure turned clip capture off for this session
+  var lastDebugId = null, lastDebugAt = 0;
+  function clipWanted() {
+    return settings.saveClips !== false && DebugLog.supported() && (settings.engine === 'whisper' || !clipState.off);
+  }
+  function noteClipFailure(why) {
+    if (settings.engine === 'whisper' || clipState.off) return;
+    clipState.off = true; clipState.reason = why; clipState.at = Date.now();
+    // If this attempt's record is already written, annotate it; otherwise the record opened next picks the failure up.
+    if (lastDebugId && lastDebugAt >= (study.listenStartedAt || 0)) DebugLog.update(lastDebugId, function (rec) {
+      rec.notes = (rec.notes || []).concat('audio clip capture turned off during this attempt: ' + why);
+    });
+    if (tab === 'settings') renderSettings();
+  }
+  function stageText(card) {
+    try { var d = S.describe(card, today(), schedCfg()); return d.stage + ' (' + d.detail + ')'; } catch (e) { return card.phase || ''; }
+  }
+  function sumOps(ops) { return ops.map(function (o) { return { id: o.id, type: o.type, target: o.target, heard: o.heard }; }); }
+  /** Starts the debug record for an attempt that was just heard/typed; returns its id (also stored on the results-log entry). */
+  function openDebugRecord(card, kind, text, via, meta, extra) {
+    var m = meta || {}, now = new Date(), typed = via === 'typed';
+    var rec = Object.assign({
+      id: now.getTime().toString(36) + Math.random().toString(36).slice(2, 6), ts: now.toISOString(), tsMs: now.getTime(),
+      session: SESSION_ID, appVersion: APP_VERSION, userAgent: navigator.userAgent, demo: isDemo(),
+      cardId: card.id, ref: card.ref, translation: card.translation || '', kind: kind, stage: stageText(card),
+      engine: typed ? 'typed' : (m.engine || via), lang: settings.lang, refText: card.text, transcript: text,
+      interim: m.interims || [], alternatives: m.alternatives || null, confidence: m.confidence || null, recognizerReason: m.reason || null,
+      hint: { level: study.hint, peeked: study.hint >= 2 }, typed: typed,
+      durations: { listenMs: m.listenMs == null ? null : m.listenMs, firstResultMs: m.firstResultMs == null ? null : m.firstResultMs, transcribeMs: m.transcribeMs == null ? null : m.transcribeMs,
+        timeToResultMs: typed || !study.listenStartedAt ? null : Date.now() - study.listenStartedAt },
+      clip: { status: typed ? 'none (typed)' : settings.saveClips === false ? 'off (setting)' : (m.engine !== 'whisper' && clipState.off) ? 'off (disabled after failure)' : (m.clipStatus || 'off') },
+      overrides: [], notes: []
+    }, extra);
+    if (!typed && settings.saveClips !== false && m.engine !== 'whisper' && clipState.off) {
+      var thisAttempt = (clipState.at || 0) >= (study.listenStartedAt || 0);
+      rec.notes.push(thisAttempt ? 'audio clip capture turned off during this attempt: ' + clipState.reason : 'audio clip capture is off for this session: ' + clipState.reason);
+      if (thisAttempt) rec.clip.status = 'failed: ' + clipState.reason;
+    }
+    lastDebugId = rec.id; lastDebugAt = Date.now();
+    DebugLog.add(rec, typed ? null : m.clip);
+    return rec.id;
+  }
+
+  /** Called when the recogniser returned nothing: a lightweight record (plus the clip only if it holds speech-level audio). */
+  function openNoResultRecord(card, meta) {
+    if (!card) return;
+    var kind = study.endless ? 'endless' : study.free ? 'practice' : study.correction ? 'correction' : card.phase === 'block' ? 'block' : 'review';
+    var m = Object.assign({}, meta || {});
+    if (m.clip) m.clip = Promise.resolve(m.clip).then(function (c) { return c && c.peakRms > VOICE_RMS ? c : { note: 'silent (not kept)' }; });
+    openDebugRecord(card, kind, '', settings.engine, m, { outcome: 'no-result', decision: { pass: null, why: 'no speech recognised (' + (m.reason || 'no result') + ')' } });
+  }
   function saveSettings() { Store.saveSettings(settings); }
   function cardById(id) { return cards.filter(function (c) { return c.id === id; })[0]; }
   function replaceCard(c) { cards = cards.map(function (x) { return x.id === c.id ? c : x; }); saveCards(); }
@@ -318,8 +376,10 @@
     if (!canListen()) { study.typed = true; study.msg = 'Speech recognition is not available in this browser — type the verse instead.'; renderStudy(); return; }
     clearTimeout(study.timer);
     study.mode = 'listening'; study.interim = ''; study.msg = ''; study.banner = '';
+    study.listenStartedAt = Date.now();
     study.sess = Speech.listen({
       engine: settings.engine, lang: settings.lang, silenceMs: settings.silenceMs, model: settings.whisperModel,
+      recordClip: clipWanted(), onClipFailure: noteClipFailure,
       onInterim: function (t) { study.interim = t; var n = document.getElementById('interim'); if (n) n.textContent = t || '…'; },
       onState: function (s, p) {
         if (s === 'model') {
@@ -328,10 +388,11 @@
         } else if (s === 'transcribing') { study.modelMsg = 'Transcribing…'; var n2 = document.getElementById('modelmsg'); if (n2) n2.textContent = study.modelMsg; }
         else if (s === 'listening') { study.modelMsg = ''; var n3 = document.getElementById('modelmsg'); if (n3) n3.textContent = ''; }
       },
-      onDone: function (text, reason) {
+      onDone: function (text, reason, meta) {
         study.sess = null;
         if (!text) {
           study.mode = 'idle';
+          try { openNoResultRecord(currentCard(), meta); } catch (e) {}
           // Hands-free: quietly listen again a few times, then pause so a silent car does not loop forever.
           if (++study.idleRetries >= 3) { study.paused = true; study.msg = 'Paused after a few quiet tries. Tap to continue.'; }
           else study.msg = '';
@@ -340,17 +401,27 @@
           return;
         }
         study.idleRetries = 0;
-        gradeAttempt(text, settings.engine);
+        gradeAttempt(text, settings.engine, meta);
       },
-      onError: function (m) { study.sess = null; study.mode = 'idle'; study.typed = true; study.paused = true; study.msg = m; renderStudy(); }
+      onError: function (m, info) {
+        study.sess = null; study.mode = 'idle';
+        // The clip recorder upset the recogniser: clip capture is now off, so quietly listen again without it.
+        if (info && info.clipConflict) { renderStudy(); listenSoon(300); return; }
+        study.typed = true; study.paused = true; study.msg = m; renderStudy();
+      }
     });
     renderStudy();
   }
 
   function stopListening() { if (study.sess) study.sess.stop(); }
 
-  function logAttempt(e) {
+  /** Results log entry (history, CSV) + the matching debug record (same id) gets its committed outcome. */
+  function logAttempt(e, debugPatch) {
     log.push(e); saveLog();
+    if (e.id) DebugLog.update(e.id, function (rec) {
+      rec.committed = true; rec.outcome = e.grade; rec.detail = e.detail; rec.errors = e.errors;
+      if (debugPatch) Object.keys(debugPatch).forEach(function (k) { rec[k] = debugPatch[k]; });
+    });
   }
 
   function markKind(card) { return card && card.phase === 'block' ? 'new' : 'review'; }
@@ -373,7 +444,7 @@
     listenSoon(LISTEN_GAP_MS);
   }
 
-  function gradeAttempt(text, via) {
+  function gradeAttempt(text, via, meta) {
     unlockAudio();
     if (study.sess) { study.sess.cancel(); study.sess = null; }
     var card = currentCard(); if (!card) return;
@@ -386,10 +457,14 @@
     study.mode = 'result';
     if (kind === 'block') {
       var g = G.gradeLoose(text, card.text, settings);
+      var dbgId = openDebugRecord(card, kind, text, via, meta, {
+        score: { mode: 'loose', similarity: g.similarity, lengthRatio: g.lengthRatio, heardWords: g.heardWords, targetWords: g.targetWords },
+        thresholds: { mode: 'loose', simMin: settings.simMin, lenMin: settings.lenMin, lenMax: settings.lenMax },
+        decision: { pass: g.pass, why: g.reasons.length ? g.reasons.join('; ') : 'word match and length are within the thresholds' } });
       var out = S.recordBlockRep(card, t, g.pass, schedCfg());
       replaceCard(out.card);
       playGradeSound(g.pass);
-      logAttempt({ ts: nowIso(), cardId: card.id, ref: card.ref, phase: 'block', transcript: text, grade: g.pass ? 'pass' : 'fail',
+      logAttempt({ id: dbgId, ts: nowIso(), cardId: card.id, ref: card.ref, phase: 'block', transcript: text, grade: g.pass ? 'pass' : 'fail',
         errors: 0, overridden: [], detail: 'day ' + card.blockDay + ' rep ' + out.card.blockReps + '/' + S.blockTarget(out.card, schedCfg()) +
           ' sim ' + g.similarity + ' len ' + g.lengthRatio + (g.reasons.length ? ' (' + g.reasons.join('; ') + ')' : ''), via: via });
       if (g.pass) addMark('new');
@@ -417,7 +492,12 @@
     }
     // Strict kinds (review, correction, endless, practice): one result, shown inline, then auto-advance.
     var d = G.gradeStrict(text, card.text, []);
-    var r = { kind: kind, text: text, diff: d, overridden: [], committed: false, via: via, peeked: study.hint >= 2, stamp: Date.now() };
+    var r = { kind: kind, text: text, diff: d, overridden: [], committed: false, via: via, peeked: study.hint >= 2, stamp: Date.now(), taps: 0 };
+    r.dbgId = openDebugRecord(card, kind, text, via, meta, {
+      diff: sumOps(d.ops),
+      score: { mode: 'strict', errors: d.summary.errors, flagged: d.summary.flagged, missed: d.summary.missed, extra: d.summary.extra, sub: d.summary.sub, heardWords: d.heardWords, targetWords: d.targetWords },
+      thresholds: { mode: 'strict', maxErrors: 0 },
+      decision: { pass: d.pass, why: d.pass ? 'every word matched' : d.summary.errors + ' word(s) off: missed ' + d.summary.missed + ', extra ' + d.summary.extra + ', swapped ' + d.summary.sub } });
     study.result = r;
     playGradeSound(d.pass);
     if (d.pass) { commitResult(); r.markIdx = addMark(markKind(card)); }
@@ -432,6 +512,7 @@
     clearTimeout(study.timer);
     var before = currentSummary().pass;
     var i = r.overridden.indexOf(id);
+    r.taps = (r.taps || 0) + 1;
     if (i >= 0) r.overridden.splice(i, 1); else r.overridden.push(id);
     var after = currentSummary().pass;
     if (before !== after) playGradeSound(after);
@@ -471,8 +552,12 @@
       else if (cout.card.pendingCorrection) study.correction = { needed: cout.card.pendingCorrection.needed, done: cout.card.pendingCorrection.done };
     }
     if (r.kind === 'endless') detail += '; endless (schedule unchanged)';
-    logAttempt({ ts: nowIso(), cardId: card.id, ref: card.ref, phase: r.kind, transcript: r.text, grade: pass ? 'pass' : 'fail',
-      errors: sum.errors, overridden: ovWords, detail: detail, via: r.via });
+    var ovOps = r.diff.ops.filter(function (o) { return r.overridden.indexOf(o.id) >= 0; }).map(function (o) { return { id: o.id, type: o.type, target: o.target, heard: o.heard }; });
+    logAttempt({ id: r.dbgId, ts: nowIso(), cardId: card.id, ref: card.ref, phase: r.kind, transcript: r.text, grade: pass ? 'pass' : 'fail',
+      errors: sum.errors, overridden: ovWords, detail: detail, via: r.via }, {
+      overrides: ovOps, overrideTaps: r.taps || 0,
+      final: { pass: pass, errors: sum.errors, overridden: sum.overridden },
+      decision: { pass: pass, why: pass ? (ovOps.length ? 'passed after ' + ovOps.length + ' flagged word(s) were marked as recognizer mistakes' : 'every word matched') : sum.errors + ' word(s) off: missed ' + sum.missed + ', extra ' + sum.extra + ', swapped ' + sum.sub } });
   }
 
   function nextPressed() {
@@ -1140,6 +1225,41 @@
     if (groups.length) view.appendChild(hist);
   }
 
+  function fmtBytes(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
+  function refreshDebugStats(el) {
+    DebugLog.stats().then(function (st) {
+      if (!st.supported) { el.textContent = 'This browser cannot keep a debug log (no IndexedDB).'; return; }
+      el.textContent = st.attempts + ' attempt' + (st.attempts === 1 ? '' : 's') + ' · ' + st.clips + ' audio clip' + (st.clips === 1 ? '' : 's') + ' · ' + fmtBytes(st.bytes) + ' used';
+    });
+  }
+  function exportMeta() {
+    return { appVersion: APP_VERSION, userAgent: navigator.userAgent, engine: settings.engine, lang: settings.lang, saveClips: settings.saveClips !== false,
+      clipsOffThisSession: clipState.off ? clipState.reason : null,
+      thresholds: { simMin: settings.simMin, lenMin: settings.lenMin, lenMax: settings.lenMax, silenceMs: settings.silenceMs, correctRepeats: settings.correctRepeats },
+      retention: DebugLog.LIMITS };
+  }
+  /** Builds the zip, then opens the share sheet (AirDrop, Messages, Files...) or falls back to a download. */
+  function exportDebug(msgEl, readyEl) {
+    msgEl.textContent = 'Building the export…'; readyEl.textContent = '';
+    return DebugLog.buildExport(exportMeta()).then(function (x) {
+      var blob = new Blob([x.bytes], { type: 'application/zip' }), file = null;
+      var summary = x.attempts + ' attempt' + (x.attempts === 1 ? '' : 's') + ', ' + x.clips + ' clip' + (x.clips === 1 ? '' : 's') + ', ' + fmtBytes(x.bytes.length);
+      try { file = new File([blob], x.name, { type: 'application/zip' }); } catch (e) {}
+      var canShare = !!(file && navigator.share && navigator.canShare && navigator.canShare({ files: [file] }));
+      function showReady(why) {
+        msgEl.textContent = why + ' ' + summary + '.';
+        readyEl.textContent = '';
+        if (canShare) readyEl.appendChild(h('button', { class: 'btn primary', onclick: function () { navigator.share({ files: [file], title: 'Scripture Memory debug log' }).catch(function () {}); } }, 'Share export'));
+        readyEl.appendChild(h('button', { class: 'btn', onclick: function () { download(x.name, 'application/zip', blob); } }, 'Save to Files / Downloads'));
+      }
+      if (!canShare) { download(x.name, 'application/zip', blob); msgEl.textContent = 'Downloaded ' + x.name + ' (' + summary + ').'; return x; }
+      return navigator.share({ files: [file], title: 'Scripture Memory debug log' }).then(function () { msgEl.textContent = 'Shared ' + x.name + ' (' + summary + ').'; return x; }, function (e) {
+        showReady(e && e.name === 'AbortError' ? 'Share cancelled.' : 'The share sheet needs a fresh tap.');   // some browsers expire the tap while the zip is building
+        return x;
+      });
+    }).catch(function (e) { msgEl.textContent = 'Export failed: ' + (e && e.message || e); });
+  }
+
   function renderSettings() {
     clear(view);
     view.appendChild(h('h2', { class: 'page-title' }, 'Settings'));
@@ -1153,7 +1273,7 @@
       return h('select', { onchange: function (e) { var v = e.target.value; settings[key] = (typeof settings[key] === 'number') ? parseFloat(v) : v; saveSettings(); } },
         opts.map(function (o) { var op = h('option', { value: o[0] }, o[1]); if (String(settings[key]) === String(o[0])) op.selected = true; return op; }));
     }
-    function chk(key) { return h('input', { type: 'checkbox', checked: settings[key], onchange: function (e) { settings[key] = e.target.checked; saveSettings(); } }); }
+    function chk(key, after) { return h('input', { type: 'checkbox', checked: key === 'saveClips' ? settings[key] !== false : settings[key], onchange: function (e) { settings[key] = e.target.checked; saveSettings(); if (after) after(e.target.checked); } }); }
 
     group('Speech recognition');
     cur.appendChild(h('p', { class: 'dim small' }, 'Web Speech API: ' + (Speech.webSpeechSupported ? 'available ✓' : 'NOT available in this browser (e.g. Firefox) — use Whisper or typing') +
@@ -1211,9 +1331,29 @@
         renderSettings();
       } }, 'Re-run library import')));
 
+    group('Debug log');
+    cur.appendChild(h('p', { class: 'dim small' }, 'Every recite attempt is saved on this phone with what was heard, how it was graded and why, so the grading can be checked later. Nothing is sent anywhere until you export.'));
+    cur.appendChild(row('Save audio clips for debugging', chk('saveClips', function (on) { if (on) { clipState.off = false; clipState.reason = ''; } renderSettings(); }), 'A short clip of each spoken attempt, kept for the newest 14 days or 300 clips.'));
+    if (settings.saveClips !== false && clipState.off && settings.engine !== 'whisper') {
+      cur.appendChild(h('p', { class: 'dim small', id: 'clipoff' }, 'Audio clips are paused for now because recording seemed to interfere with listening (' + clipState.reason + '). Attempts are still logged. Turn the switch off and on to try again.'));
+    }
+    var dstat = h('p', { class: 'dim small', id: 'dbgstats' }, 'Counting…');
+    var dmsg = h('p', { class: 'dim small', id: 'dbgmsg', 'aria-live': 'polite' });
+    var dready = h('div', { class: 'actions row', id: 'dbgready' });
+    cur.appendChild(dstat);
+    cur.appendChild(h('div', { class: 'actions row' },
+      h('button', { class: 'btn primary', id: 'dbgexport', onclick: function () { exportDebug(dmsg, dready); } }, 'Export log + audio'),
+      h('button', { class: 'btn danger', id: 'dbgclear', onclick: function () {
+        if (!confirm('Delete every saved debug record and audio clip from this phone?')) return;
+        DebugLog.clear().then(function () { dready.textContent = ''; dmsg.textContent = 'Debug log cleared.'; refreshDebugStats(dstat); });
+      } }, 'Clear debug log')));
+    cur.appendChild(dmsg); cur.appendChild(dready);
+    refreshDebugStats(dstat);
+    DebugLog.prune();
+
     group('Data');
     cur.appendChild(h('div', { class: 'actions row' }, h('button', { class: 'btn danger', onclick: function () {
-      if (confirm('Erase ALL local data (verses, progress, log, settings)?')) { Store.clearAll(); location.reload(); } } }, 'Erase all data')));
+      if (confirm('Erase ALL local data (verses, progress, log, settings)?')) { Store.clearAll(); DebugLog.clear().then(function () { location.reload(); }); } } }, 'Erase all data')));
 
     group('About & method');
     cur.appendChild(h('div', { class: 'about' },
@@ -1274,7 +1414,13 @@
     goToday: function () { if (study.endless) { study.endless = false; study.endlessSeen = []; study.cardId = null; } tab = 'study'; study.inSession = false; study.mode = 'idle'; study.result = null; setTab(); },
     nextPressed: nextPressed, toggleOverride: toggleOverride,
     setDemoMode: setDemoMode, playGradeSound: playGradeSound,
-    startEndless: startEndless, stopEndless: stopEndless
+    startEndless: startEndless, stopEndless: stopEndless,
+    debug: {
+      clipState: clipState, version: APP_VERSION,
+      buildExport: function () { return DebugLog.buildExport(exportMeta()); },
+      exportDebug: function () { var m = document.createElement('p'), r = document.createElement('div'); return exportDebug(m, r).then(function () { return m.textContent; }); }
+    }
   };
+  DebugLog.prune();
   setTab();
 })();

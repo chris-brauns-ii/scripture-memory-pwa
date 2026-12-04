@@ -1158,3 +1158,6 @@ body.in-session #view { padding: 0; }
 .hero.done > .detail { order: 2; }
 .hero.done > .session-tally { order: 3; }
 .hero.done > .begin { order: 4; }
+
+/* Debug log (Settings): the status line and share buttons only take space once an export has run. */
+#dbgmsg:empty, #dbgready:empty { display: none; }

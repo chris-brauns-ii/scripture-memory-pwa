@@ -1175,6 +1175,9 @@ body.in-session #view { padding: 0; }
 .hero.done > .session-tally { order: 3; }
 .hero.done > .begin { order: 4; }
 
+/* Debug log (Settings): the status line and share buttons only take space once an export has run. */
+#dbgmsg:empty, #dbgready:empty { display: none; }
+
 </style>
 </head>
 <body data-sky="night" data-mood="idle">
@@ -3453,7 +3456,8 @@ window.LIBRARY_VERSES = [
     correctRepeats: 3, blockMode: 'stay',          // 'stay' on a card until its day is done | 'cycle'
     autoAdvanceMs: 1800, autoListen: true,
     dayOffset: 0, demoDayOffset: 0,
-    demoMode: false, sound: true
+    demoMode: false, sound: true,
+    saveClips: true                                // debug log: keep a short audio clip of each spoken attempt
   };
   root.Store = {
     DEFAULTS: DEFAULTS,
@@ -3474,21 +3478,360 @@ window.LIBRARY_VERSES = [
 
 </script>
 <script>
+/* debuglog.js — on-device attempt debug log (IndexedDB) + one-tap export (STORE-method zip).
+   Pure helpers (zip, csv, prune plan) also load in Node for unit tests; the IndexedDB part only runs in browsers.
+   Nothing here touches grading or scheduling: app.js hands it records, it keeps them. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(root);
+  else root.DebugLog = factory(root);
+})(typeof self !== 'undefined' ? self : this, function (root) {
+  'use strict';
+
+  var DB_NAME = 'sm-debug', DB_VERSION = 1;
+  var LIMITS = { days: 14, maxClips: 300, maxRecords: 3000 };
+  var DAY_MS = 86400000;
+
+  // ---------- CRC32 + minimal zip (STORE, no compression) ----------
+  var crcTable = null;
+  function crc32(u8) {
+    if (!crcTable) {
+      crcTable = new Uint32Array(256);
+      for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); crcTable[n] = c >>> 0; }
+    }
+    var crc = 0xFFFFFFFF;
+    for (var i = 0; i < u8.length; i++) crc = crcTable[(crc ^ u8[i]) & 0xFF] ^ (crc >>> 8);
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+  function utf8(s) { return new TextEncoder().encode(s); }
+  function dosDateTime(d) {
+    var y = Math.max(1980, d.getFullYear());
+    return {
+      time: ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)) & 0xFFFF,
+      date: (((y - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xFFFF
+    };
+  }
+  /** files: [{name, data: Uint8Array|string}] -> Uint8Array (a valid .zip, UTF-8 names, STORE method) */
+  function buildZip(files, when) {
+    var dt = dosDateTime(when || new Date());
+    var parts = [], central = [], offset = 0;
+    files.forEach(function (f) {
+      var name = utf8(f.name), data = typeof f.data === 'string' ? utf8(f.data) : f.data, crc = crc32(data);
+      var lh = new DataView(new ArrayBuffer(30));
+      lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, 0, true);
+      lh.setUint16(10, dt.time, true); lh.setUint16(12, dt.date, true); lh.setUint32(14, crc, true);
+      lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true); lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+      parts.push(new Uint8Array(lh.buffer), name, data);
+      var ch = new DataView(new ArrayBuffer(46));
+      ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(10, 0, true);
+      ch.setUint16(12, dt.time, true); ch.setUint16(14, dt.date, true); ch.setUint32(16, crc, true);
+      ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true); ch.setUint16(28, name.length, true);
+      ch.setUint16(30, 0, true); ch.setUint16(32, 0, true); ch.setUint16(34, 0, true); ch.setUint16(36, 0, true); ch.setUint32(38, 0, true); ch.setUint32(42, offset, true);
+      central.push(new Uint8Array(ch.buffer), name);
+      offset += 30 + name.length + data.length;
+    });
+    var cdSize = 0; central.forEach(function (p) { cdSize += p.length; });
+    var end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true); end.setUint16(4, 0, true); end.setUint16(6, 0, true);
+    end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, cdSize, true); end.setUint32(16, offset, true); end.setUint16(20, 0, true);
+    var all = parts.concat(central, [new Uint8Array(end.buffer)]), total = 0;
+    all.forEach(function (p) { total += p.length; });
+    var out = new Uint8Array(total), pos = 0;
+    all.forEach(function (p) { out.set(p, pos); pos += p.length; });
+    return out;
+  }
+  /** Reads a STORE zip made by buildZip (used by tests + a self-check on export). Throws on a bad CRC. */
+  function readZip(u8) {
+    var dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), eocd = -1, i;
+    for (i = u8.length - 22; i >= 0; i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) throw new Error('not a zip: no end record');
+    var count = dv.getUint16(eocd + 10, true), pos = dv.getUint32(eocd + 16, true), out = [];
+    for (i = 0; i < count; i++) {
+      if (dv.getUint32(pos, true) !== 0x02014b50) throw new Error('bad central header');
+      var method = dv.getUint16(pos + 10, true), crc = dv.getUint32(pos + 16, true), size = dv.getUint32(pos + 24, true);
+      var nl = dv.getUint16(pos + 28, true), el = dv.getUint16(pos + 30, true), cl = dv.getUint16(pos + 32, true), lo = dv.getUint32(pos + 42, true);
+      var name = new TextDecoder().decode(u8.subarray(pos + 46, pos + 46 + nl));
+      if (method !== 0) throw new Error('only STORE entries are supported');
+      var dataStart = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true);
+      var data = u8.subarray(dataStart, dataStart + size);
+      if (crc32(data) !== crc) throw new Error('CRC mismatch in ' + name);
+      out.push({ name: name, data: data });
+      pos += 46 + nl + el + cl;
+    }
+    return out;
+  }
+
+  // ---------- CSV + file names ----------
+  function csvEscape(v) { v = v == null ? '' : String(v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+  var CSV_COLS = ['id', 'timestamp', 'ref', 'translation', 'kind', 'stage', 'engine', 'decision', 'why', 'transcript', 'reference_text',
+    'similarity', 'length_ratio', 'errors', 'missed', 'extra', 'swapped', 'overridden_words', 'hint_level', 'peeked', 'typed',
+    'listen_ms', 'first_result_ms', 'time_to_result_ms', 'clip_file', 'clip_status', 'clip_bytes', 'clip_peak_rms', 'app_version', 'session', 'user_agent'];
+  function csvRow(r) {
+    var d = r.decision || {}, sc = r.score || {}, du = r.durations || {}, cl = r.clip || {};
+    return [r.id, r.ts, r.ref, r.translation, r.kind, r.stage, r.engine, d.pass == null ? '' : (d.pass ? 'pass' : 'fail'), d.why, r.transcript, r.refText,
+      sc.similarity, sc.lengthRatio, sc.errors, sc.missed, sc.extra, sc.sub,
+      (r.overrides || []).map(function (o) { return o.target || o.heard; }).join(' | '), r.hint ? r.hint.level : '', r.hint ? r.hint.peeked : '', r.typed,
+      du.listenMs, du.firstResultMs, du.timeToResultMs, cl.file, cl.status, cl.bytes, cl.peakRms, r.appVersion, r.session, r.userAgent].map(csvEscape).join(',');
+  }
+  function toCsv(records) { return CSV_COLS.join(',') + '\n' + records.map(csvRow).join('\n') + (records.length ? '\n' : ''); }
+
+  function slug(s) { return String(s || 'verse').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'verse'; }
+  function extFor(mime) {
+    mime = String(mime || '').toLowerCase();
+    if (mime.indexOf('webm') >= 0) return 'webm'; if (mime.indexOf('mp4') >= 0 || mime.indexOf('aac') >= 0) return 'm4a';
+    if (mime.indexOf('ogg') >= 0) return 'ogg'; if (mime.indexOf('wav') >= 0) return 'wav'; if (mime.indexOf('mpeg') >= 0) return 'mp3';
+    return 'bin';
+  }
+  /** audio/<timestamp>_<ref>.<ext>, unique within `used` (an object we add to). */
+  function clipFileName(rec, mime, used) {
+    var stamp = String(rec.ts || '').replace(/[-:]/g, '').replace(/\.(\d+)Z$/, '$1Z');
+    var base = 'audio/' + stamp + '_' + slug(rec.ref), name = base + '.' + extFor(mime), n = 2;
+    while (used[name]) name = base + '-' + (n++) + '.' + extFor(mime);
+    used[name] = true;
+    return name;
+  }
+
+  // ---------- retention: newest N clips AND no older than D days (whichever keeps fewer) ----------
+  /** list: [{id, ts (ms), hasClip}] -> {deleteRecords:[id], deleteClips:[id]} */
+  function planPrune(list, now, limits) {
+    var L = Object.assign({}, LIMITS, limits || {}), cut = now - L.days * DAY_MS;
+    var byNew = list.slice().sort(function (a, b) { return b.ts - a.ts; });
+    var delRec = {}, delClip = {}, keptClips = 0;
+    byNew.forEach(function (r, i) {
+      if (r.ts < cut || i >= L.maxRecords) { delRec[r.id] = true; if (r.hasClip) delClip[r.id] = true; return; }
+      if (r.hasClip) { if (r.ts < cut || keptClips >= L.maxClips) delClip[r.id] = true; else keptClips++; }
+    });
+    return { deleteRecords: Object.keys(delRec), deleteClips: Object.keys(delClip) };
+  }
+
+  // ---------- IndexedDB ----------
+  var dbP = null, queue = Promise.resolve(), addsSincePrune = 0;
+  function supported() { return !!(root.indexedDB); }
+  function openDb() {
+    if (dbP) return dbP;
+    dbP = new Promise(function (res, rej) {
+      var q = root.indexedDB.open(DB_NAME, DB_VERSION);
+      q.onupgradeneeded = function () {
+        var db = q.result;
+        if (!db.objectStoreNames.contains('attempts')) db.createObjectStore('attempts', { keyPath: 'id' }).createIndex('ts', 'tsMs');
+        if (!db.objectStoreNames.contains('clips')) db.createObjectStore('clips', { keyPath: 'id' });
+      };
+      q.onsuccess = function () { res(q.result); };
+      q.onerror = function () { dbP = null; rej(q.error); };
+      q.onblocked = function () { dbP = null; rej(new Error('IndexedDB blocked')); };
+    });
+    return dbP;
+  }
+  function req(r) { return new Promise(function (res, rej) { r.onsuccess = function () { res(r.result); }; r.onerror = function () { rej(r.error); }; }); }
+  function txDone(tx) { return new Promise(function (res, rej) { tx.oncomplete = res; tx.onerror = function () { rej(tx.error); }; tx.onabort = function () { rej(tx.error || new Error('tx aborted')); }; }); }
+  /** Serialises writes so add -> update -> prune always apply in order; one failure never blocks the next. */
+  function enqueue(fn) { var p = queue.then(fn); queue = p.catch(function () {}); return p; }
+  function withTimeout(p, ms) { return Promise.race([p, new Promise(function (r) { setTimeout(function () { r(null); }, ms); })]); }
+
+  /** Store an attempt record; `clip` may be a promise of {blob,mime,ms,...}|null. Resolves to the stored record (never rejects). */
+  function add(record, clip) {
+    if (!supported()) return Promise.resolve(null);
+    return enqueue(function () {
+      return withTimeout(Promise.resolve(clip), 5000).catch(function () { return null; }).then(function (c) {
+        if (c && c.blob) {
+          record.clip = Object.assign({}, record.clip || {}, { stored: true, mime: c.mime || c.blob.type || '', bytes: c.blob.size, ms: c.ms == null ? null : c.ms, startOffsetMs: c.startOffsetMs == null ? null : c.startOffsetMs, peakRms: c.peakRms == null ? null : c.peakRms });
+        } else {
+          record.clip = Object.assign({}, record.clip || {}, { stored: false });
+          if (c && c.note) record.clip.status = c.note;
+          else if (/^(recorded|whisper-reused)$/.test(record.clip.status || '')) record.clip.status = 'no audio captured';
+        }
+        return openDb().then(function (db) {
+          var tx = db.transaction(['attempts', 'clips'], 'readwrite');
+          tx.objectStore('attempts').put(record);
+          if (c && c.blob) tx.objectStore('clips').put({ id: record.id, tsMs: record.tsMs, blob: c.blob, mime: record.clip.mime, bytes: c.blob.size });
+          return txDone(tx);
+        }).then(function () {
+          if (++addsSincePrune >= 20) { addsSincePrune = 0; return pruneNow(); }
+        }).then(function () { return record; });
+      });
+    }).catch(function (e) { try { console.warn('debug log write failed', e); } catch (x) {} return null; });
+  }
+  /** patch: object (shallow-merged) or function(record) -> mutates it. */
+  function update(id, patch) {
+    if (!supported()) return Promise.resolve(null);
+    return enqueue(function () {
+      return openDb().then(function (db) {
+        var tx = db.transaction('attempts', 'readwrite'), st = tx.objectStore('attempts');
+        return req(st.get(id)).then(function (rec) {
+          if (!rec) return null;
+          if (typeof patch === 'function') patch(rec); else Object.assign(rec, patch);
+          st.put(rec);
+          return txDone(tx).then(function () { return rec; });
+        });
+      });
+    }).catch(function () { return null; });
+  }
+  function allRecords(db) { return req(db.transaction('attempts').objectStore('attempts').getAll()); }
+  function pruneNow(limits, now) {
+    return openDb().then(function (db) {
+      return allRecords(db).then(function (recs) {
+        var plan = planPrune(recs.map(function (r) { return { id: r.id, ts: r.tsMs, hasClip: !!(r.clip && r.clip.stored) }; }), now || Date.now(), limits);
+        if (!plan.deleteRecords.length && !plan.deleteClips.length) return plan;
+        var tx = db.transaction(['attempts', 'clips'], 'readwrite'), a = tx.objectStore('attempts'), c = tx.objectStore('clips');
+        var gone = {}; plan.deleteRecords.forEach(function (id) { gone[id] = true; a.delete(id); });
+        plan.deleteClips.forEach(function (id) {
+          c.delete(id);
+          if (!gone[id]) { var r = recs.filter(function (x) { return x.id === id; })[0]; if (r) { r.clip = Object.assign({}, r.clip, { stored: false, pruned: true }); a.put(r); } }
+        });
+        return txDone(tx).then(function () { return plan; });
+      });
+    });
+  }
+  function prune(limits, now) { return supported() ? enqueue(function () { return pruneNow(limits, now); }).catch(function () { return null; }) : Promise.resolve(null); }
+  function stats() {
+    if (!supported()) return Promise.resolve({ supported: false, attempts: 0, clips: 0, bytes: 0 });
+    return enqueue(function () {
+      return openDb().then(function (db) {
+        return allRecords(db).then(function (recs) {
+          var tx = db.transaction('clips'), cs = tx.objectStore('clips'), bytes = 0, clips = 0;
+          recs.forEach(function (r) { bytes += JSON.stringify(r).length; });
+          return new Promise(function (res, rej) {
+            var cur = cs.openCursor();
+            cur.onsuccess = function () { var c = cur.result; if (c) { clips++; bytes += c.value.bytes || (c.value.blob && c.value.blob.size) || 0; c.continue(); } else res({ supported: true, attempts: recs.length, clips: clips, bytes: bytes }); };
+            cur.onerror = function () { rej(cur.error); };
+          });
+        });
+      });
+    }).catch(function () { return { supported: true, attempts: 0, clips: 0, bytes: 0, error: true }; });
+  }
+  function clearAll() {
+    if (!supported()) return Promise.resolve();
+    return enqueue(function () {
+      return openDb().then(function (db) {
+        var tx = db.transaction(['attempts', 'clips'], 'readwrite');
+        tx.objectStore('attempts').clear(); tx.objectStore('clips').clear();
+        return txDone(tx);
+      });
+    }).catch(function () {});
+  }
+  function readAll() {
+    return enqueue(function () {
+      return openDb().then(function (db) {
+        return allRecords(db).then(function (recs) {
+          return req(db.transaction('clips').objectStore('clips').getAll()).then(function (clips) { return { records: recs, clips: clips }; });
+        });
+      });
+    });
+  }
+
+  /** Builds the export zip: attempts.json, attempts.csv, audio/<timestamp>_<ref>.<ext>. Resolves {bytes:Uint8Array, name, files:[names], attempts, clips}. */
+  function buildExport(meta) {
+    return readAll().then(function (all) {
+      var recs = all.records.sort(function (a, b) { return a.tsMs - b.tsMs; }), clipById = {}, used = {}, files = [], audioFiles = [];
+      all.clips.forEach(function (c) { clipById[c.id] = c; });
+      var chain = Promise.resolve();
+      recs = recs.map(function (r) {
+        var out = JSON.parse(JSON.stringify(r)), c = clipById[r.id];
+        if (c && c.blob) {
+          var fname = clipFileName(r, c.mime || c.blob.type, used);
+          out.clip = Object.assign({}, out.clip, { file: fname });
+          chain = chain.then(function () { return c.blob.arrayBuffer(); }).then(function (buf) { audioFiles.push({ name: fname, data: new Uint8Array(buf) }); });
+        }
+        return out;
+      });
+      return chain.then(function () {
+        var info = Object.assign({ exportedAt: new Date().toISOString(), attempts: recs.length, clips: audioFiles.length }, meta || {});
+        files.push({ name: 'attempts.json', data: JSON.stringify({ export: info, attempts: recs }, null, 2) });
+        files.push({ name: 'attempts.csv', data: toCsv(recs) });
+        audioFiles.forEach(function (f) { files.push(f); });
+        var when = new Date(), p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+        return { bytes: buildZip(files, when), name: 'scripture-memory-debug-' + when.getFullYear() + p2(when.getMonth() + 1) + p2(when.getDate()) + '-' + p2(when.getHours()) + p2(when.getMinutes()) + '.zip',
+          files: files.map(function (f) { return f.name; }), attempts: recs.length, clips: audioFiles.length };
+      });
+    });
+  }
+
+  return {
+    LIMITS: LIMITS, supported: supported, add: add, update: update, prune: prune, stats: stats, clear: clearAll, buildExport: buildExport,
+    // pure helpers (unit-tested)
+    crc32: crc32, buildZip: buildZip, readZip: readZip, toCsv: toCsv, CSV_COLS: CSV_COLS, planPrune: planPrune, clipFileName: clipFileName, extFor: extFor
+  };
+});
+
+</script>
+<script>
 /* speech.js — recognition engines: Web Speech API (primary), in-browser Whisper via transformers.js (optional).
    Both expose: Speech.listen(opts) -> session {stop(), cancel()}; results come through callbacks. */
 (function (root) {
   'use strict';
   var SR = root.SpeechRecognition || root.webkitSpeechRecognition;
 
+  // ---------------- Debug audio clip (Web Speech path) ----------------
+  // Best-effort and fully isolated from recognition: its own short-lived mic stream, every call wrapped, and any failure only
+  // reports through o.onClipFailure so the app can turn clip capture off for the session. Recognition never waits on it.
+  var CONFLICT_RMS = 0.04;   // louder than steady cabin noise; speech into a phone mic peaks well above this
+  function peakRms(samples) {
+    var win = 1600, peak = 0;
+    for (var i = 0; i < samples.length; i += win) {
+      var n = Math.min(win, samples.length - i), s = 0;
+      for (var j = 0; j < n; j++) s += samples[i + j] * samples[i + j];
+      var r = Math.sqrt(s / n); if (r > peak) peak = r;
+    }
+    return Math.round(peak * 10000) / 10000;
+  }
+  function pickMime() {
+    return ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].filter(function (m) { return root.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m); })[0];
+  }
+  function withTimeout(p, ms) { return Promise.race([p, new Promise(function (r) { setTimeout(function () { r(null); }, ms); })]); }
+  function startClipRecorder(onFail) {
+    var h = { started: false, failed: null, startOffsetMs: null }, t0 = Date.now(), rec = null, stream = null, chunks = [], ended = false;
+    function fail(why) { if (h.failed) return; h.failed = why; try { onFail && onFail(why); } catch (e) {} closeStream(); }
+    function closeStream() { if (stream) { try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} stream = null; } }
+    try {
+      if (!root.MediaRecorder || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('MediaRecorder or getUserMedia is not available');
+      navigator.mediaDevices.getUserMedia({ audio: true }).then(function (s) {
+        stream = s;
+        if (ended) { closeStream(); return; }
+        try {
+          var mime = pickMime();
+          rec = new MediaRecorder(s, mime ? { mimeType: mime } : undefined);
+          rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+          rec.onerror = function (e) { fail('recorder error: ' + ((e && e.error && e.error.name) || 'unknown')); };
+          rec.start(250);
+          h.started = true; h.startOffsetMs = Date.now() - t0;
+        } catch (e) { fail('recorder could not start: ' + (e && e.name || e)); }
+      }, function (e) { fail('mic not available for the clip: ' + (e && e.name || e)); });
+    } catch (e) { fail(String(e && e.message || e)); }
+    /** Ends the clip. Resolves {blob, mime, ms, startOffsetMs, peakRms} or null; never rejects, never waits long. */
+    h.stop = function () {
+      ended = true;
+      if (!rec || h.failed) { closeStream(); return Promise.resolve(null); }
+      var tStop = Date.now();
+      return withTimeout(new Promise(function (res) {
+        function fin() {
+          closeStream();
+          if (!chunks.length) { res(null); return; }
+          var blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' }), clip = { blob: blob, mime: blob.type, ms: tStop - t0 - (h.startOffsetMs || 0), startOffsetMs: h.startOffsetMs, peakRms: null };
+          withTimeout(toMono16k(blob).then(peakRms), 3000).then(function (p) { clip.peakRms = p; res(clip); }, function () { res(clip); });
+        }
+        try { if (rec.state === 'inactive') { fin(); return; } rec.onstop = fin; rec.stop(); } catch (e) { fin(); }
+      }), 6000).catch(function () { return null; });
+    };
+    h.abort = function () { ended = true; try { if (rec && rec.state !== 'inactive') { rec.onstop = null; rec.stop(); } } catch (e) {} closeStream(); };
+    return h;
+  }
+
   // ---------------- Web Speech API ----------------
   function webSpeech(o) {
-    var rec = new SR(), finished = false, heard = false, silenceT = null, startT = null, text = '', stopping = false;
+    var rec = new SR(), finished = false, heard = false, silenceT = null, startT = null, text = '', stopping = false, clipH = null;
+    var t0 = Date.now(), firstResultMs = null, interims = [], alts = null, conf = null;
     rec.continuous = true; rec.interimResults = true; rec.lang = o.lang || 'en-US'; rec.maxAlternatives = 1;
     function finish(reason) {
       if (finished) return; finished = true;
       clearTimeout(silenceT); clearTimeout(startT);
       try { rec.abort(); } catch (e) {}
-      o.onDone(text.replace(/\s+/g, ' ').trim(), reason);
+      var final = text.replace(/\s+/g, ' ').trim(), clipP = clipH ? clipH.stop() : null;
+      if (clipP && !final) {
+        // Nothing recognised although the recorder was running: if the clip holds speech-level audio the recorder may be
+        // starving the recogniser (a known iOS risk), so tell the app to stop recording for the session.
+        clipP.then(function (c) { if (c && c.peakRms > CONFLICT_RMS && c.ms > 3000 && o.onClipFailure) o.onClipFailure('recogniser returned nothing while the clip held speech-level audio (possible mic conflict)'); });
+      }
+      o.onDone(final, reason, { engine: 'webspeech', reason: reason, listenMs: Date.now() - t0, firstResultMs: firstResultMs, interims: interims, alternatives: alts, confidence: conf,
+        clip: clipP, clipStatus: !o.recordClip ? 'off' : !clipH ? 'off' : clipH.failed ? 'failed: ' + clipH.failed : clipH.started ? 'recorded' : 'not-started' });
     }
     function armSilence() {
       clearTimeout(silenceT);
@@ -3501,14 +3844,27 @@ window.LIBRARY_VERSES = [
       var t = '';
       for (var i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript + ' ';
       text = t; o.onInterim && o.onInterim(t.trim());
+      try {   // debug-only capture; must never affect recognition
+        if (firstResultMs == null) firstResultMs = Date.now() - t0;
+        var tt = t.trim(); if (interims.length < 30 && (!interims.length || interims[interims.length - 1].text !== tt)) interims.push({ t: Date.now() - t0, text: tt });
+        var c = [], a = [];
+        for (var k = 0; k < ev.results.length; k++) {
+          c.push(ev.results[k][0].confidence == null ? null : Math.round(ev.results[k][0].confidence * 1000) / 1000);
+          for (var m = 1; m < (ev.results[k].length || 1); m++) a.push({ result: k, transcript: ev.results[k][m].transcript, confidence: ev.results[k][m].confidence });
+        }
+        conf = c; alts = a.length ? a : null;
+      } catch (e) {}
       armSilence();
     };
     rec.onerror = function (ev) {
       if (ev.error === 'no-speech' || ev.error === 'aborted') return;   // handled by onend / timers
       if (finished) return; finished = true; clearTimeout(silenceT); clearTimeout(startT);
+      var conflict = !!(clipH && (clipH.started || clipH.failed === null) && ev.error === 'audio-capture');
+      if (clipH) clipH.abort();
+      if (conflict && o.onClipFailure) o.onClipFailure('recogniser reported audio-capture while the clip recorder was active');
       o.onError && o.onError(ev.error === 'not-allowed' || ev.error === 'service-not-allowed'
         ? 'Microphone / speech permission was denied. Allow it in your browser settings, or use "Type it".'
-        : 'Speech recognition error: ' + ev.error);
+        : 'Speech recognition error: ' + ev.error, conflict ? { clipConflict: true } : undefined);
     };
     rec.onend = function () {
       if (finished) return;
@@ -3516,10 +3872,12 @@ window.LIBRARY_VERSES = [
       finish(heard ? 'ended' : 'no-speech');
     };
     try { rec.start(); } catch (e) { setTimeout(function () { o.onError && o.onError('Could not start the microphone: ' + e.message); }, 0); finished = true; }
+    // Recognition is already running; only now try the best-effort recorder beside it.
+    if (!finished && o.recordClip) { try { clipH = startClipRecorder(o.onClipFailure); } catch (e) { clipH = null; } }
     startT = setTimeout(function () { if (!heard) { try { rec.stop(); } catch (e) {} setTimeout(function () { finish('no-speech'); }, 500); } }, o.initialWaitMs || 12000);
     return {
       stop: function () { try { rec.stop(); } catch (e) {} setTimeout(function () { finish('done'); }, 700); },
-      cancel: function () { finished = true; clearTimeout(silenceT); clearTimeout(startT); try { rec.abort(); } catch (e) {} }
+      cancel: function () { finished = true; clearTimeout(silenceT); clearTimeout(startT); try { rec.abort(); } catch (e) {} if (clipH) clipH.abort(); }
     };
   }
 
@@ -3565,7 +3923,13 @@ window.LIBRARY_VERSES = [
 
   function whisper(o) {
     var finished = false, rec, chunks = [], ctx, raf, speaking = false, lastVoice = 0, startedAt = Date.now(), cancelled = false;
-    function done(text, reason) { if (finished) return; finished = true; cancelAnimationFrame(raf); o.onDone(text, reason); }
+    var meta = { engine: 'whisper', listenMs: null, firstResultMs: null, transcribeMs: null, interims: [], alternatives: null, confidence: null, clip: null, clipStatus: o.recordClip ? 'whisper-reused' : 'off' };
+    var recStart = 0, recStop = 0, transcribeStart = 0;
+    function done(text, reason) {
+      if (finished) return; finished = true; cancelAnimationFrame(raf);
+      meta.reason = reason; if (transcribeStart) meta.transcribeMs = Date.now() - transcribeStart;
+      o.onDone(text, reason, meta);
+    }
     function fail(msg) { if (finished) return; finished = true; cancelAnimationFrame(raf); o.onError && o.onError(msg); }
     loadWhisper(o.model, function (p) { o.onState && o.onState('model', p); }).then(function (pipe) {
       if (cancelled) return null;
@@ -3576,14 +3940,18 @@ window.LIBRARY_VERSES = [
         rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
         rec.onstop = function () {
           if (cancelled || finished) return;
-          if (!speaking) { done('', 'no-speech'); return; }   // Whisper hallucinates words on silence
+          recStop = Date.now(); meta.listenMs = recStop - recStart;
+          if (!speaking) { meta.clipStatus = o.recordClip ? 'silent (not kept)' : 'off'; done('', 'no-speech'); return; }   // Whisper hallucinates words on silence
           o.onState && o.onState('transcribing');
           var blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
           toMono16k(blob).then(function (audio) {
+            // The audio Whisper already recorded is the clip: no second recorder, no extra mic use.
+            if (o.recordClip) { try { meta.clip = Promise.resolve({ blob: blob, mime: blob.type, ms: meta.listenMs, startOffsetMs: 0, peakRms: peakRms(audio) }); } catch (e) {} }
+            transcribeStart = Date.now();
             return pipe(audio, { chunk_length_s: 30, stride_length_s: 5 });
           }).then(function (r) { done((r.text || '').trim(), 'whisper'); }, function (e) { fail('Whisper failed: ' + (e && e.message || e)); });
         };
-        rec.start(250);
+        rec.start(250); recStart = Date.now();
         o.onState && o.onState('listening');
         // simple energy VAD on the same stream
         var AC = root.AudioContext || root.webkitAudioContext; ctx = new AC();
@@ -3658,6 +4026,64 @@ window.LIBRARY_VERSES = [
 
   function saveCards() { Store.saveCards(cards, isDemo()); }
   function saveLog() { Store.saveLog(log, isDemo()); }
+
+  // ---------- debug log (on-device, IndexedDB) ----------
+  // One record per recite attempt, written at the same moments the existing results log is. Recording never touches grading,
+  // scheduling or the UI: every write is asynchronous, queued and failure-tolerant.
+  var APP_VERSION = 'sm-v15';
+  var SESSION_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  var VOICE_RMS = 0.02;
+  var clipState = { off: false, reason: '' };   // set when a recorder failure turned clip capture off for this session
+  var lastDebugId = null, lastDebugAt = 0;
+  function clipWanted() {
+    return settings.saveClips !== false && DebugLog.supported() && (settings.engine === 'whisper' || !clipState.off);
+  }
+  function noteClipFailure(why) {
+    if (settings.engine === 'whisper' || clipState.off) return;
+    clipState.off = true; clipState.reason = why; clipState.at = Date.now();
+    // If this attempt's record is already written, annotate it; otherwise the record opened next picks the failure up.
+    if (lastDebugId && lastDebugAt >= (study.listenStartedAt || 0)) DebugLog.update(lastDebugId, function (rec) {
+      rec.notes = (rec.notes || []).concat('audio clip capture turned off during this attempt: ' + why);
+    });
+    if (tab === 'settings') renderSettings();
+  }
+  function stageText(card) {
+    try { var d = S.describe(card, today(), schedCfg()); return d.stage + ' (' + d.detail + ')'; } catch (e) { return card.phase || ''; }
+  }
+  function sumOps(ops) { return ops.map(function (o) { return { id: o.id, type: o.type, target: o.target, heard: o.heard }; }); }
+  /** Starts the debug record for an attempt that was just heard/typed; returns its id (also stored on the results-log entry). */
+  function openDebugRecord(card, kind, text, via, meta, extra) {
+    var m = meta || {}, now = new Date(), typed = via === 'typed';
+    var rec = Object.assign({
+      id: now.getTime().toString(36) + Math.random().toString(36).slice(2, 6), ts: now.toISOString(), tsMs: now.getTime(),
+      session: SESSION_ID, appVersion: APP_VERSION, userAgent: navigator.userAgent, demo: isDemo(),
+      cardId: card.id, ref: card.ref, translation: card.translation || '', kind: kind, stage: stageText(card),
+      engine: typed ? 'typed' : (m.engine || via), lang: settings.lang, refText: card.text, transcript: text,
+      interim: m.interims || [], alternatives: m.alternatives || null, confidence: m.confidence || null, recognizerReason: m.reason || null,
+      hint: { level: study.hint, peeked: study.hint >= 2 }, typed: typed,
+      durations: { listenMs: m.listenMs == null ? null : m.listenMs, firstResultMs: m.firstResultMs == null ? null : m.firstResultMs, transcribeMs: m.transcribeMs == null ? null : m.transcribeMs,
+        timeToResultMs: typed || !study.listenStartedAt ? null : Date.now() - study.listenStartedAt },
+      clip: { status: typed ? 'none (typed)' : settings.saveClips === false ? 'off (setting)' : (m.engine !== 'whisper' && clipState.off) ? 'off (disabled after failure)' : (m.clipStatus || 'off') },
+      overrides: [], notes: []
+    }, extra);
+    if (!typed && settings.saveClips !== false && m.engine !== 'whisper' && clipState.off) {
+      var thisAttempt = (clipState.at || 0) >= (study.listenStartedAt || 0);
+      rec.notes.push(thisAttempt ? 'audio clip capture turned off during this attempt: ' + clipState.reason : 'audio clip capture is off for this session: ' + clipState.reason);
+      if (thisAttempt) rec.clip.status = 'failed: ' + clipState.reason;
+    }
+    lastDebugId = rec.id; lastDebugAt = Date.now();
+    DebugLog.add(rec, typed ? null : m.clip);
+    return rec.id;
+  }
+
+  /** Called when the recogniser returned nothing: a lightweight record (plus the clip only if it holds speech-level audio). */
+  function openNoResultRecord(card, meta) {
+    if (!card) return;
+    var kind = study.endless ? 'endless' : study.free ? 'practice' : study.correction ? 'correction' : card.phase === 'block' ? 'block' : 'review';
+    var m = Object.assign({}, meta || {});
+    if (m.clip) m.clip = Promise.resolve(m.clip).then(function (c) { return c && c.peakRms > VOICE_RMS ? c : { note: 'silent (not kept)' }; });
+    openDebugRecord(card, kind, '', settings.engine, m, { outcome: 'no-result', decision: { pass: null, why: 'no speech recognised (' + (m.reason || 'no result') + ')' } });
+  }
   function saveSettings() { Store.saveSettings(settings); }
   function cardById(id) { return cards.filter(function (c) { return c.id === id; })[0]; }
   function replaceCard(c) { cards = cards.map(function (x) { return x.id === c.id ? c : x; }); saveCards(); }
@@ -3938,8 +4364,10 @@ window.LIBRARY_VERSES = [
     if (!canListen()) { study.typed = true; study.msg = 'Speech recognition is not available in this browser — type the verse instead.'; renderStudy(); return; }
     clearTimeout(study.timer);
     study.mode = 'listening'; study.interim = ''; study.msg = ''; study.banner = '';
+    study.listenStartedAt = Date.now();
     study.sess = Speech.listen({
       engine: settings.engine, lang: settings.lang, silenceMs: settings.silenceMs, model: settings.whisperModel,
+      recordClip: clipWanted(), onClipFailure: noteClipFailure,
       onInterim: function (t) { study.interim = t; var n = document.getElementById('interim'); if (n) n.textContent = t || '…'; },
       onState: function (s, p) {
         if (s === 'model') {
@@ -3948,10 +4376,11 @@ window.LIBRARY_VERSES = [
         } else if (s === 'transcribing') { study.modelMsg = 'Transcribing…'; var n2 = document.getElementById('modelmsg'); if (n2) n2.textContent = study.modelMsg; }
         else if (s === 'listening') { study.modelMsg = ''; var n3 = document.getElementById('modelmsg'); if (n3) n3.textContent = ''; }
       },
-      onDone: function (text, reason) {
+      onDone: function (text, reason, meta) {
         study.sess = null;
         if (!text) {
           study.mode = 'idle';
+          try { openNoResultRecord(currentCard(), meta); } catch (e) {}
           // Hands-free: quietly listen again a few times, then pause so a silent car does not loop forever.
           if (++study.idleRetries >= 3) { study.paused = true; study.msg = 'Paused after a few quiet tries. Tap to continue.'; }
           else study.msg = '';
@@ -3960,17 +4389,27 @@ window.LIBRARY_VERSES = [
           return;
         }
         study.idleRetries = 0;
-        gradeAttempt(text, settings.engine);
+        gradeAttempt(text, settings.engine, meta);
       },
-      onError: function (m) { study.sess = null; study.mode = 'idle'; study.typed = true; study.paused = true; study.msg = m; renderStudy(); }
+      onError: function (m, info) {
+        study.sess = null; study.mode = 'idle';
+        // The clip recorder upset the recogniser: clip capture is now off, so quietly listen again without it.
+        if (info && info.clipConflict) { renderStudy(); listenSoon(300); return; }
+        study.typed = true; study.paused = true; study.msg = m; renderStudy();
+      }
     });
     renderStudy();
   }
 
   function stopListening() { if (study.sess) study.sess.stop(); }
 
-  function logAttempt(e) {
+  /** Results log entry (history, CSV) + the matching debug record (same id) gets its committed outcome. */
+  function logAttempt(e, debugPatch) {
     log.push(e); saveLog();
+    if (e.id) DebugLog.update(e.id, function (rec) {
+      rec.committed = true; rec.outcome = e.grade; rec.detail = e.detail; rec.errors = e.errors;
+      if (debugPatch) Object.keys(debugPatch).forEach(function (k) { rec[k] = debugPatch[k]; });
+    });
   }
 
   function markKind(card) { return card && card.phase === 'block' ? 'new' : 'review'; }
@@ -3993,7 +4432,7 @@ window.LIBRARY_VERSES = [
     listenSoon(LISTEN_GAP_MS);
   }
 
-  function gradeAttempt(text, via) {
+  function gradeAttempt(text, via, meta) {
     unlockAudio();
     if (study.sess) { study.sess.cancel(); study.sess = null; }
     var card = currentCard(); if (!card) return;
@@ -4006,10 +4445,14 @@ window.LIBRARY_VERSES = [
     study.mode = 'result';
     if (kind === 'block') {
       var g = G.gradeLoose(text, card.text, settings);
+      var dbgId = openDebugRecord(card, kind, text, via, meta, {
+        score: { mode: 'loose', similarity: g.similarity, lengthRatio: g.lengthRatio, heardWords: g.heardWords, targetWords: g.targetWords },
+        thresholds: { mode: 'loose', simMin: settings.simMin, lenMin: settings.lenMin, lenMax: settings.lenMax },
+        decision: { pass: g.pass, why: g.reasons.length ? g.reasons.join('; ') : 'word match and length are within the thresholds' } });
       var out = S.recordBlockRep(card, t, g.pass, schedCfg());
       replaceCard(out.card);
       playGradeSound(g.pass);
-      logAttempt({ ts: nowIso(), cardId: card.id, ref: card.ref, phase: 'block', transcript: text, grade: g.pass ? 'pass' : 'fail',
+      logAttempt({ id: dbgId, ts: nowIso(), cardId: card.id, ref: card.ref, phase: 'block', transcript: text, grade: g.pass ? 'pass' : 'fail',
         errors: 0, overridden: [], detail: 'day ' + card.blockDay + ' rep ' + out.card.blockReps + '/' + S.blockTarget(out.card, schedCfg()) +
           ' sim ' + g.similarity + ' len ' + g.lengthRatio + (g.reasons.length ? ' (' + g.reasons.join('; ') + ')' : ''), via: via });
       if (g.pass) addMark('new');
@@ -4037,7 +4480,12 @@ window.LIBRARY_VERSES = [
     }
     // Strict kinds (review, correction, endless, practice): one result, shown inline, then auto-advance.
     var d = G.gradeStrict(text, card.text, []);
-    var r = { kind: kind, text: text, diff: d, overridden: [], committed: false, via: via, peeked: study.hint >= 2, stamp: Date.now() };
+    var r = { kind: kind, text: text, diff: d, overridden: [], committed: false, via: via, peeked: study.hint >= 2, stamp: Date.now(), taps: 0 };
+    r.dbgId = openDebugRecord(card, kind, text, via, meta, {
+      diff: sumOps(d.ops),
+      score: { mode: 'strict', errors: d.summary.errors, flagged: d.summary.flagged, missed: d.summary.missed, extra: d.summary.extra, sub: d.summary.sub, heardWords: d.heardWords, targetWords: d.targetWords },
+      thresholds: { mode: 'strict', maxErrors: 0 },
+      decision: { pass: d.pass, why: d.pass ? 'every word matched' : d.summary.errors + ' word(s) off: missed ' + d.summary.missed + ', extra ' + d.summary.extra + ', swapped ' + d.summary.sub } });
     study.result = r;
     playGradeSound(d.pass);
     if (d.pass) { commitResult(); r.markIdx = addMark(markKind(card)); }
@@ -4052,6 +4500,7 @@ window.LIBRARY_VERSES = [
     clearTimeout(study.timer);
     var before = currentSummary().pass;
     var i = r.overridden.indexOf(id);
+    r.taps = (r.taps || 0) + 1;
     if (i >= 0) r.overridden.splice(i, 1); else r.overridden.push(id);
     var after = currentSummary().pass;
     if (before !== after) playGradeSound(after);
@@ -4091,8 +4540,12 @@ window.LIBRARY_VERSES = [
       else if (cout.card.pendingCorrection) study.correction = { needed: cout.card.pendingCorrection.needed, done: cout.card.pendingCorrection.done };
     }
     if (r.kind === 'endless') detail += '; endless (schedule unchanged)';
-    logAttempt({ ts: nowIso(), cardId: card.id, ref: card.ref, phase: r.kind, transcript: r.text, grade: pass ? 'pass' : 'fail',
-      errors: sum.errors, overridden: ovWords, detail: detail, via: r.via });
+    var ovOps = r.diff.ops.filter(function (o) { return r.overridden.indexOf(o.id) >= 0; }).map(function (o) { return { id: o.id, type: o.type, target: o.target, heard: o.heard }; });
+    logAttempt({ id: r.dbgId, ts: nowIso(), cardId: card.id, ref: card.ref, phase: r.kind, transcript: r.text, grade: pass ? 'pass' : 'fail',
+      errors: sum.errors, overridden: ovWords, detail: detail, via: r.via }, {
+      overrides: ovOps, overrideTaps: r.taps || 0,
+      final: { pass: pass, errors: sum.errors, overridden: sum.overridden },
+      decision: { pass: pass, why: pass ? (ovOps.length ? 'passed after ' + ovOps.length + ' flagged word(s) were marked as recognizer mistakes' : 'every word matched') : sum.errors + ' word(s) off: missed ' + sum.missed + ', extra ' + sum.extra + ', swapped ' + sum.sub } });
   }
 
   function nextPressed() {
@@ -4760,6 +5213,41 @@ window.LIBRARY_VERSES = [
     if (groups.length) view.appendChild(hist);
   }
 
+  function fmtBytes(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
+  function refreshDebugStats(el) {
+    DebugLog.stats().then(function (st) {
+      if (!st.supported) { el.textContent = 'This browser cannot keep a debug log (no IndexedDB).'; return; }
+      el.textContent = st.attempts + ' attempt' + (st.attempts === 1 ? '' : 's') + ' · ' + st.clips + ' audio clip' + (st.clips === 1 ? '' : 's') + ' · ' + fmtBytes(st.bytes) + ' used';
+    });
+  }
+  function exportMeta() {
+    return { appVersion: APP_VERSION, userAgent: navigator.userAgent, engine: settings.engine, lang: settings.lang, saveClips: settings.saveClips !== false,
+      clipsOffThisSession: clipState.off ? clipState.reason : null,
+      thresholds: { simMin: settings.simMin, lenMin: settings.lenMin, lenMax: settings.lenMax, silenceMs: settings.silenceMs, correctRepeats: settings.correctRepeats },
+      retention: DebugLog.LIMITS };
+  }
+  /** Builds the zip, then opens the share sheet (AirDrop, Messages, Files...) or falls back to a download. */
+  function exportDebug(msgEl, readyEl) {
+    msgEl.textContent = 'Building the export…'; readyEl.textContent = '';
+    return DebugLog.buildExport(exportMeta()).then(function (x) {
+      var blob = new Blob([x.bytes], { type: 'application/zip' }), file = null;
+      var summary = x.attempts + ' attempt' + (x.attempts === 1 ? '' : 's') + ', ' + x.clips + ' clip' + (x.clips === 1 ? '' : 's') + ', ' + fmtBytes(x.bytes.length);
+      try { file = new File([blob], x.name, { type: 'application/zip' }); } catch (e) {}
+      var canShare = !!(file && navigator.share && navigator.canShare && navigator.canShare({ files: [file] }));
+      function showReady(why) {
+        msgEl.textContent = why + ' ' + summary + '.';
+        readyEl.textContent = '';
+        if (canShare) readyEl.appendChild(h('button', { class: 'btn primary', onclick: function () { navigator.share({ files: [file], title: 'Scripture Memory debug log' }).catch(function () {}); } }, 'Share export'));
+        readyEl.appendChild(h('button', { class: 'btn', onclick: function () { download(x.name, 'application/zip', blob); } }, 'Save to Files / Downloads'));
+      }
+      if (!canShare) { download(x.name, 'application/zip', blob); msgEl.textContent = 'Downloaded ' + x.name + ' (' + summary + ').'; return x; }
+      return navigator.share({ files: [file], title: 'Scripture Memory debug log' }).then(function () { msgEl.textContent = 'Shared ' + x.name + ' (' + summary + ').'; return x; }, function (e) {
+        showReady(e && e.name === 'AbortError' ? 'Share cancelled.' : 'The share sheet needs a fresh tap.');   // some browsers expire the tap while the zip is building
+        return x;
+      });
+    }).catch(function (e) { msgEl.textContent = 'Export failed: ' + (e && e.message || e); });
+  }
+
   function renderSettings() {
     clear(view);
     view.appendChild(h('h2', { class: 'page-title' }, 'Settings'));
@@ -4773,7 +5261,7 @@ window.LIBRARY_VERSES = [
       return h('select', { onchange: function (e) { var v = e.target.value; settings[key] = (typeof settings[key] === 'number') ? parseFloat(v) : v; saveSettings(); } },
         opts.map(function (o) { var op = h('option', { value: o[0] }, o[1]); if (String(settings[key]) === String(o[0])) op.selected = true; return op; }));
     }
-    function chk(key) { return h('input', { type: 'checkbox', checked: settings[key], onchange: function (e) { settings[key] = e.target.checked; saveSettings(); } }); }
+    function chk(key, after) { return h('input', { type: 'checkbox', checked: key === 'saveClips' ? settings[key] !== false : settings[key], onchange: function (e) { settings[key] = e.target.checked; saveSettings(); if (after) after(e.target.checked); } }); }
 
     group('Speech recognition');
     cur.appendChild(h('p', { class: 'dim small' }, 'Web Speech API: ' + (Speech.webSpeechSupported ? 'available ✓' : 'NOT available in this browser (e.g. Firefox) — use Whisper or typing') +
@@ -4831,9 +5319,29 @@ window.LIBRARY_VERSES = [
         renderSettings();
       } }, 'Re-run library import')));
 
+    group('Debug log');
+    cur.appendChild(h('p', { class: 'dim small' }, 'Every recite attempt is saved on this phone with what was heard, how it was graded and why, so the grading can be checked later. Nothing is sent anywhere until you export.'));
+    cur.appendChild(row('Save audio clips for debugging', chk('saveClips', function (on) { if (on) { clipState.off = false; clipState.reason = ''; } renderSettings(); }), 'A short clip of each spoken attempt, kept for the newest 14 days or 300 clips.'));
+    if (settings.saveClips !== false && clipState.off && settings.engine !== 'whisper') {
+      cur.appendChild(h('p', { class: 'dim small', id: 'clipoff' }, 'Audio clips are paused for now because recording seemed to interfere with listening (' + clipState.reason + '). Attempts are still logged. Turn the switch off and on to try again.'));
+    }
+    var dstat = h('p', { class: 'dim small', id: 'dbgstats' }, 'Counting…');
+    var dmsg = h('p', { class: 'dim small', id: 'dbgmsg', 'aria-live': 'polite' });
+    var dready = h('div', { class: 'actions row', id: 'dbgready' });
+    cur.appendChild(dstat);
+    cur.appendChild(h('div', { class: 'actions row' },
+      h('button', { class: 'btn primary', id: 'dbgexport', onclick: function () { exportDebug(dmsg, dready); } }, 'Export log + audio'),
+      h('button', { class: 'btn danger', id: 'dbgclear', onclick: function () {
+        if (!confirm('Delete every saved debug record and audio clip from this phone?')) return;
+        DebugLog.clear().then(function () { dready.textContent = ''; dmsg.textContent = 'Debug log cleared.'; refreshDebugStats(dstat); });
+      } }, 'Clear debug log')));
+    cur.appendChild(dmsg); cur.appendChild(dready);
+    refreshDebugStats(dstat);
+    DebugLog.prune();
+
     group('Data');
     cur.appendChild(h('div', { class: 'actions row' }, h('button', { class: 'btn danger', onclick: function () {
-      if (confirm('Erase ALL local data (verses, progress, log, settings)?')) { Store.clearAll(); location.reload(); } } }, 'Erase all data')));
+      if (confirm('Erase ALL local data (verses, progress, log, settings)?')) { Store.clearAll(); DebugLog.clear().then(function () { location.reload(); }); } } }, 'Erase all data')));
 
     group('About & method');
     cur.appendChild(h('div', { class: 'about' },
@@ -4894,8 +5402,14 @@ window.LIBRARY_VERSES = [
     goToday: function () { if (study.endless) { study.endless = false; study.endlessSeen = []; study.cardId = null; } tab = 'study'; study.inSession = false; study.mode = 'idle'; study.result = null; setTab(); },
     nextPressed: nextPressed, toggleOverride: toggleOverride,
     setDemoMode: setDemoMode, playGradeSound: playGradeSound,
-    startEndless: startEndless, stopEndless: stopEndless
+    startEndless: startEndless, stopEndless: stopEndless,
+    debug: {
+      clipState: clipState, version: APP_VERSION,
+      buildExport: function () { return DebugLog.buildExport(exportMeta()); },
+      exportDebug: function () { var m = document.createElement('p'), r = document.createElement('div'); return exportDebug(m, r).then(function () { return m.textContent; }); }
+    }
   };
+  DebugLog.prune();
   setTab();
 })();
 

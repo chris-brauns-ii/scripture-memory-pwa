@@ -11,7 +11,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
 
 (async () => {
   const dir = fs.mkdtempSync('/tmp/sm-chrome-');
-  const ch = spawn(CHROME, ['--headless=new', '--no-sandbox', '--disable-gpu', `--remote-debugging-port=${PORT}`, `--user-data-dir=${dir}`, 'about:blank'], { stdio: 'ignore' });
+  const ch = spawn(CHROME, ['--headless=new', '--no-sandbox', '--disable-gpu', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--remote-debugging-port=${PORT}`, `--user-data-dir=${dir}`, 'about:blank'], { stdio: 'ignore' });
   let targets;
   for (let i = 0; i < 50; i++) { try { targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json(); if (targets.length) break; } catch (e) {} await sleep(200); }
   const ws = new WebSocket(targets.find(t => t.type === 'page').webSocketDebuggerUrl);
@@ -31,6 +31,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
     window.__fakeSpeech = { say: null, started: 0 };
     window.SpeechRecognition = window.webkitSpeechRecognition = function () {
       const r = this; r.start = () => { __fakeSpeech.started++; setTimeout(() => r.onstart && r.onstart(), 10);
+        if (__fakeSpeech.error) { const er = __fakeSpeech.error; __fakeSpeech.error = null; setTimeout(() => r.onerror && r.onerror({ error: er }), 60); return; }
         const words = (__fakeSpeech.say || '').split(' '); let acc = [];
         words.forEach((w, i) => setTimeout(() => { if (r._stop) return; acc.push(w);
           const res = [{ 0: { transcript: acc.join(' ') }, isFinal: i === words.length - 1, length: 1 }]; res.length = 1;
@@ -359,8 +360,183 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(await ev('window.__sm.state().study.endless') === false, 'endless: Stop clears endless state');
   ok(await ev('JSON.stringify(window.__sm.state().cards.map(c=>({id:c.id,due:c.due,lastAttempt:c.lastAttempt||null,reviewCount:c.reviewCount||0,consecutiveFails:c.consecutiveFails||0,phase:c.phase,pending:c.pendingCorrection||null})))') === dueSnap, 'endless: Stop does not touch due dates');
 
+
+  // ================= debug log (sm-v15) =================
+  const pyCheck = (file) => require('node:child_process').execFileSync('python3', ['-c', 'import zipfile,sys,json;z=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;print(json.dumps(z.namelist()))', file]).toString().trim();
+  const DBG = 'window.__sm.debug', DL = 'DebugLog';
+  const records = async () => JSON.parse(await ev(`${DL}.buildExport({}).then(async x=>JSON.stringify(DebugLog.readZip(x.bytes).filter(f=>f.name==='attempts.json').map(f=>JSON.parse(new TextDecoder().decode(f.data)).attempts)[0]))`));
+  // 1) the attempts made so far by every earlier flow are all in the debug log, under the same id as the results-log entry
+  {
+    const logIds = await ev('window.__sm.state().log.map(e=>e.id)');
+    const recs = await records();
+    const recIds = new Set(recs.map(r => r.id));
+    ok(logIds.length > 40 && logIds.every(Boolean), 'debug log: every results-log entry carries an attempt id (' + logIds.length + ' entries)');
+    ok(logIds.every(i => recIds.has(i)), 'debug log: every logged attempt has a matching debug record (' + recs.length + ' records)');
+    const real = recs.filter(r => r.engine === 'webspeech' && r.kind === 'review' && r.transcript);
+    ok(real.length >= 1, 'debug log: the real mic path (fake recogniser) wrote a webspeech review record');
+    const r0 = real[0];
+    const need = ['id', 'ts', 'cardId', 'ref', 'translation', 'kind', 'stage', 'engine', 'refText', 'transcript', 'interim', 'score', 'thresholds', 'decision', 'overrides', 'hint', 'typed', 'durations', 'appVersion', 'userAgent', 'clip', 'session'];
+    ok(need.every(k => k in r0), 'debug log: a record has every field (' + need.filter(k => !(k in r0)).join(',') + ' missing)');
+    ok(r0.appVersion === 'sm-v15' && /HeadlessChrome|Chrome/.test(r0.userAgent), 'debug log: app version and user agent are recorded');
+    ok(r0.decision.pass === true && r0.thresholds.mode === 'strict' && r0.score.errors === 0 && r0.final && r0.final.pass === true && r0.committed === true, 'debug log: strict decision, thresholds, score and committed outcome recorded');
+    ok(r0.interim.length >= 1 && r0.durations.listenMs > 0 && r0.durations.firstResultMs > 0 && r0.durations.timeToResultMs > 0, 'debug log: interim transcripts and listen / result timings recorded');
+    ok(r0.clip.stored === true && r0.clip.bytes > 500 && /webm|mp4|ogg/.test(r0.clip.mime) && r0.clip.status === 'recorded', 'debug log: the fake mic clip is linked to the record (' + r0.clip.bytes + ' bytes, ' + r0.clip.mime + ')');
+    const typedRec = recs.find(r => r.engine === 'typed');
+    ok(typedRec && typedRec.typed === true && typedRec.clip.stored === false && typedRec.clip.status === 'none (typed)', 'debug log: typed attempts are logged without audio');
+    const blockRec = recs.find(r => r.kind === 'block');
+    ok(blockRec && blockRec.thresholds.mode === 'loose' && blockRec.thresholds.simMin === 0.6 && blockRec.score.similarity != null && typeof blockRec.decision.why === 'string', 'debug log: block reps record the loose thresholds, similarity/length and a reason');
+    const miss = recs.find(r => r.kind === 'review' && r.decision.pass === false && r.diff);
+    ok(miss && miss.diff.some(o => o.type !== 'match') && /word\(s\) off/.test(miss.decision.why), 'debug log: a miss records the word diff and why it failed');
+    ok(['block', 'review', 'correction', 'endless'].every(k => recs.some(r => r.kind === k)), 'debug log: records exist for new-verse reps, reviews, correct repeats and endless');
+    ok(recs.some(r => r.kind === 'endless' && r.final), 'debug log: endless attempts are logged too');
+  }
+  // 2) overrides + hint are recorded
+  await ev(`(()=>{ const sm=window.__sm, t=sm.state(); t.settings.autoListen=false; t.study.cardId=null; t.study.endless=false; t.study.correction=null; t.study.result=null; t.study.mode='idle';
+    const today=Scheduler.today(t.settings.dayOffset||0); const c=t.cards.find(x=>x.phase==='review'); c.due=today; Store.saveCards(t.cards,false); t.study.cardId=c.id; t.study.inSession=true; t.study.hint=1; sm.setTab('study'); })()`);
+  await sleep(150);
+  const ovCard = await ev('window.__sm.state().study.cardId');
+  const ovText = await ev(`window.__sm.state().cards.find(c=>c.id===${JSON.stringify(ovCard)}).text`);
+  await ev(`window.__sm.gradeAttempt(${JSON.stringify(ovText.split(' ').slice(0, -1).join(' ') + ' zzzz')})`);
+  await sleep(100);
+  const flaggedIds = await ev('window.__sm.state().study.result.diff.ops.filter(o=>o.type!=="match").map(o=>o.id)');
+  for (const i of flaggedIds) await ev(`window.__sm.toggleOverride(${i})`);
+  await sleep(150);
+  {
+    const recs = await records();
+    const r = recs.filter(x => x.cardId === ovCard).slice(-1)[0];
+    ok(r && r.decision.pass === true && r.overrides.length === flaggedIds.length && r.overrideTaps === flaggedIds.length && r.score.errors > 0 && r.final.pass === true && /marked as recognizer mistakes/.test(r.decision.why), 'debug log: tapped mic-error words are recorded as overrides and flip the decision, raw score kept');
+    ok(r && r.hint.level === 1, 'debug log: hint use is recorded');
+  }
+  await ev('window.__sm.nextPressed()'); await sleep(100);
+
+  // helper: exactly one review verse due, hands-free on, fresh session state, Today showing; returns the verse text
+  const prepOne = async (idx) => ev(`(()=>{ const sm=window.__sm, t=sm.state(); t.settings.autoListen=true;
+    const today=Scheduler.today(t.settings.dayOffset||0); t.cards.forEach(c=>{ if(c.phase==='review') c.due='2099-12-01'; });
+    const c=t.cards.filter(x=>x.phase==='review')[${idx}]; c.due=today; c.consecutiveFails=0; c.pendingCorrection=null; Store.saveCards(t.cards,false);
+    t.study.cardId=null; t.study.lastCardId=null; t.study.endless=false; t.study.correction=null; t.study.result=null; t.study.mode='idle'; t.study.paused=false; t.study.typed=false; t.study.marks=[];
+    t.study.inSession=false; sm.goToday(); return c.text; })()`);
+  // 3) a clean slate: clip capture with the fake mic, per-attempt clip, no-result record
+  await ev('DebugLog.clear()');
+  await ev(`(()=>{ const t=window.__sm.state(); t.settings.saveClips=true; window.__sm.debug.clipState.off=false; window.__sm.debug.clipState.reason=''; })()`);
+  const clipCardText = await prepOne(3);
+  await sleep(150);
+  await ev('window.__fakeSpeech.say = ""');
+  await ev('document.querySelector(".hero .begin").click()'); await sleep(900);
+  await ev('document.querySelector(".rorb").click()'); await sleep(1500);
+  await ev('[...document.querySelectorAll(".actions button")].find(b=>b.textContent==="Pause")?.click()'); await sleep(200);
+  {
+    const recs = await records();
+    const nr = recs.find(r => r.outcome === 'no-result');
+    ok(nr && nr.decision.pass === null && /no speech recognised/.test(nr.decision.why) && nr.transcript === '', 'debug log: a listen with no result writes a no-result record');
+    ok(nr && nr.clip && (nr.clip.stored || /silent|no audio/.test(nr.clip.status) || nr.clip.status === 'recorded'), 'debug log: no-result record states its clip status (' + (nr && nr.clip.status) + ')');
+  }
+  ok(await ev('window.__sm.debug.clipState.off') === false, 'debug log: a short quiet listen does not switch clip capture off');
+  await ev('DebugLog.clear()');
+  await ev(`window.__fakeSpeech.say = ${JSON.stringify(clipCardText)}`);
+  await ev('[...document.querySelectorAll(".actions button")].find(b=>b.textContent==="Resume").click()');
+  let got = null;
+  for (let i = 0; i < 60 && !got; i++) { await sleep(150); const st = await ev('DebugLog.stats()'); if (st.attempts >= 1 && st.clips >= 1) got = st; }
+  ok(!!got, 'debug log: a clip was saved for the spoken attempt (stats ' + JSON.stringify(got) + ')');
+  await ev('window.__fakeSpeech.say = ""'); await ev('window.__sm.state().settings.autoListen=false');
+  await sleep(300);
+
+  // 4) export: zip has attempts.json, attempts.csv, audio/<timestamp>_<ref>.<ext>; python's zipfile (CRC-checked) opens it
+  const exp = await ev(`DebugLog.buildExport({appVersion:'sm-v15'}).then(x=>({name:x.name,files:x.files,attempts:x.attempts,clips:x.clips,b64:btoa(String.fromCharCode(...x.bytes))}))`);
+  fs.mkdirSync('/tmp/sm-debug-e2e', { recursive: true });
+  const zipPath = '/tmp/sm-debug-e2e/' + exp.name;
+  fs.writeFileSync(zipPath, Buffer.from(exp.b64, 'base64'));
+  const names = JSON.parse(pyCheck(zipPath));
+  ok(names.includes('attempts.json') && names.includes('attempts.csv') && names.some(n => /^audio\/\d{8}T\d{9}Z_.+\.(webm|m4a|ogg)$/.test(n)), 'export: zip has attempts.json, attempts.csv and audio/<timestamp>_<ref>.<ext> (' + names.join(', ') + ')');
+  {
+    const zr = require('node:child_process').execFileSync('python3', ['-c', 'import zipfile,sys,json;z=zipfile.ZipFile(sys.argv[1]);j=json.loads(z.read("attempts.json"));c=z.read("attempts.csv").decode();a=[n for n in z.namelist() if n.startswith("audio/")];print(json.dumps({"n":len(j["attempts"]),"file":j["attempts"][0]["clip"].get("file"),"csvlines":len(c.strip().split("\\n")),"asize":len(z.read(a[0])),"exp":j["export"]["appVersion"]}))', zipPath]).toString();
+    const z = JSON.parse(zr);
+    ok(z.n === exp.attempts && z.csvlines === exp.attempts + 1 && z.asize > 500 && exp.files.includes(z.file), 'export: JSON parses, CSV has a row per attempt, the audio file is non-empty and referenced from its record (' + zr.trim() + ')');
+  }
+  fs.mkdirSync('/workspace/scripture-memory-shots', { recursive: true });
+  fs.copyFileSync(zipPath, '/workspace/scripture-memory-shots/sample-debug-export.zip');
+
+  // 5) a recorder that throws never breaks recognition; clips switch off for the session and say so in the log
+  await ev(`(()=>{ window.__RealMR = window.MediaRecorder; window.MediaRecorder = function () { throw new Error('boom'); }; window.MediaRecorder.isTypeSupported = () => true; })()`);
+  const t4 = await prepOne(4);
+  await ev(`window.__fakeSpeech.say = ${JSON.stringify(t4)}`);
+  await ev('DebugLog.clear()');
+  const startsBefore = await ev('window.__fakeSpeech.started');
+  await ev('document.querySelector(".hero .begin").click()');
+  let gr = false; for (let i = 0; i < 40 && !gr; i++) { await sleep(150); gr = (await ev('DebugLog.stats()')).attempts >= 1; }
+  ok(gr && await ev('window.__fakeSpeech.started') === startsBefore + 1, 'recorder failure: recognition still ran and the attempt was graded and logged');
+  ok(await ev('window.__sm.debug.clipState.off') === true && /recorder could not start/.test(await ev('window.__sm.debug.clipState.reason')), 'recorder failure: clip capture is switched off for the session');
+  {
+    const recs = await records();
+    ok(recs.length >= 1 && recs.every(r => r.clip.stored === false) && recs.some(r => r.notes.some(n => /clip capture turned off/.test(n))), 'recorder failure: the log records that clip capture was turned off, and why');
+  }
+  await ev('window.__sm.nextPressed && window.__sm.state().study.result && window.__sm.nextPressed()'); await sleep(200);
+  await ev(`window.__sm.state().study.mode='idle'`);
+  await ev('window.MediaRecorder = window.__RealMR');
+  // recogniser 'audio-capture' error while the recorder is active: quiet retry without the recorder, no error screen
+  await ev('window.__sm.nextPressed && window.__sm.state().study.result && window.__sm.nextPressed()');
+  const t5 = await prepOne(5);
+  await ev(`(()=>{ const sm=window.__sm; sm.debug.clipState.off=false; sm.debug.clipState.reason=''; })()`);
+  await ev('DebugLog.clear()');
+  await ev('window.__fakeSpeech.error = "audio-capture"');
+  await ev(`window.__fakeSpeech.say = ${JSON.stringify(t5)}`);
+  const s2 = await ev('window.__fakeSpeech.started');
+  await ev('document.querySelector(".hero .begin").click()');
+  for (let i = 0; i < 40; i++) { await sleep(150); if ((await ev('DebugLog.stats()')).attempts >= 1) break; }
+  ok(await ev('window.__fakeSpeech.started') >= s2 + 2 && await ev('window.__sm.debug.clipState.off') === true && !(await ev('window.__sm.state().study.typed')) && !(await ev('window.__sm.state().study.paused')), 'recorder conflict: an audio-capture error turns clips off and listening restarts by itself (no error, not paused)');
+  await ev('window.__sm.state().settings.autoListen=false'); await ev('window.__fakeSpeech.say = ""'); await sleep(200);
+  await ev('window.__sm.goToday()'); await sleep(100);
+
+  // 6) pruning in the real IndexedDB: 305 recent clips + old records
+  await ev('DebugLog.clear()');
+  await ev(`(async()=>{ const now=Date.now(); const mk=(i,ts,clip)=>DebugLog.add({id:'p'+i,ts:new Date(ts).toISOString(),tsMs:ts,ref:'Test 1:'+i,clip:{status:'recorded'}}, clip?{blob:new Blob([new Uint8Array(64)],{type:'audio/webm'}),mime:'audio/webm',ms:100}:null);
+    for(let i=0;i<305;i++) await mk(i, now-i*1000, true);
+    await mk('old1', now-15*86400000, true); await mk('old2', now-30*86400000, false); })()`);
+  const pr = await ev('DebugLog.prune().then(()=>DebugLog.stats())');
+  ok(pr.clips === 300 && pr.attempts === 305, 'prune: 305 recent clips -> newest 300 kept, records older than 14 days removed (' + JSON.stringify(pr) + ')');
+  const kept = await ev(`DebugLog.buildExport({}).then(x=>DebugLog.readZip(x.bytes).filter(f=>f.name.startsWith('audio/')).length)`);
+  ok(kept === 300, 'prune: exactly 300 clip files remain in an export');
+  const pruned = await ev(`DebugLog.buildExport({}).then(x=>JSON.parse(new TextDecoder().decode(DebugLog.readZip(x.bytes).find(f=>f.name==='attempts.json').data)).attempts.filter(a=>a.clip.pruned).length)`);
+  ok(pruned === 5, 'prune: the 5 records whose clips were pruned stay, flagged clip.pruned');
+
+  // 7) Settings: Debug log section, toggle default, export via the share sheet, clear
+  ok(await ev('window.__sm.state().settings.saveClips') === true, 'settings: "Save audio clips for debugging" defaults on');
+  await ev(`(()=>{ window.__shared=null; navigator.canShare = (d) => !!(d && d.files && d.files.length); navigator.share = async (d) => { window.__shared = { name: d.files[0].name, type: d.files[0].type, size: d.files[0].size }; }; })()`);
+  await ev('window.__sm.setTab("settings")'); await sleep(500);
+  ok(await ev('[...document.querySelectorAll(".group h3")].some(h=>h.textContent==="Debug log")'), 'settings: a Debug log section exists');
+  ok(await ev('[...document.querySelectorAll(".srow span")].some(s=>s.textContent==="Save audio clips for debugging")') && await ev('(()=>{const r=[...document.querySelectorAll(".srow")].find(s=>/Save audio clips/.test(s.textContent)); return r.querySelector("input").checked})()'), 'settings: the clip switch is shown, on by default');
+  ok(/305 attempts · 300 audio clips · [\d.]+ (KB|MB|B) used/.test(await ev('document.getElementById("dbgstats").textContent')), 'settings: shows attempt and clip counts and storage used (' + await ev('document.getElementById("dbgstats").textContent') + ')');
+  await ev('document.getElementById("dbgexport").click()');
+  let shared = null; for (let i = 0; i < 40 && !shared; i++) { await sleep(150); shared = await ev('window.__shared'); }
+  ok(shared && /^scripture-memory-debug-\d{8}-\d{4}\.zip$/.test(shared.name) && shared.type === 'application/zip' && shared.size > 1000, 'export: the button hands a .zip File to navigator.share (' + JSON.stringify(shared) + ')');
+  ok(/Shared scripture-memory-debug/.test(await ev('document.getElementById("dbgmsg").textContent')), 'export: confirmation shown after sharing');
+  // no share support: falls back to a download
+  await ev(`(()=>{ navigator.share = undefined; window.__dl=[]; const oc = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function(){ if(this.download) window.__dl.push(this.download); else oc.call(this); }; })()`);
+  await ev('document.getElementById("dbgexport").click()');
+  let dl = null; for (let i = 0; i < 40 && !dl; i++) { await sleep(150); dl = await ev('window.__dl[0]'); }
+  ok(/\.zip$/.test(dl || ''), 'export: without a share sheet it downloads the zip (' + dl + ')');
+  // share rejects (tap expired): shows buttons to retry, never throws
+  await ev(`(()=>{ navigator.share = async () => { const e = new Error('no gesture'); e.name = 'NotAllowedError'; throw e; }; })()`);
+  await ev('document.getElementById("dbgexport").click()'); await sleep(1500);
+  ok(await ev('document.querySelectorAll("#dbgready button").length') === 2, 'export: if the share sheet refuses, a Share button and a Save button appear');
+  // clear
+  await ev('window.confirm = () => true');
+  await ev('document.getElementById("dbgclear").click()'); await sleep(600);
+  ok(/^0 attempts · 0 audio clips/.test(await ev('document.getElementById("dbgstats").textContent')), 'settings: Clear debug log empties the log and clips');
+  // toggle off: no clip, record still written
+  await ev(`(()=>{ const r=[...document.querySelectorAll(".srow")].find(s=>/Save audio clips/.test(s.textContent)).querySelector("input"); r.checked=false; r.dispatchEvent(new Event('change')); })()`);
+  await sleep(300);
+  ok(await ev('window.__sm.state().settings.saveClips') === false, 'settings: the switch turns clip capture off');
+  const t6 = await prepOne(6);
+  await ev(`window.__fakeSpeech.say = ${JSON.stringify(t6)}`);
+  await sleep(200);
+  await ev('document.querySelector(".hero .begin").click()');
+  let off1 = null; for (let i = 0; i < 40 && !off1; i++) { await sleep(150); const st = await ev('DebugLog.stats()'); if (st.attempts >= 1) off1 = st; }
+  ok(off1 && off1.clips === 0, 'settings: with the switch off the attempt is logged but no clip is stored (' + JSON.stringify(off1) + ')');
+  await ev('window.__fakeSpeech.say = ""'); await ev('window.__sm.state().settings.autoListen=false'); await ev('window.__sm.state().settings.saveClips=true'); await sleep(200);
+  await ev('window.__sm.goToday()');
+
   ok(await ev('document.fonts.ready.then(()=>document.fonts.check("16px Newsreader") && document.fonts.check("16px Vollkorn") && document.fonts.check("16px Hanken Grotesk"))'), 'self-hosted Newsreader, Vollkorn and Hanken Grotesk are loaded');
-  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v14"))'), 'service worker cache is sm-v14 (includes fonts)');
+  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v15"))'), 'service worker cache is sm-v15 (includes fonts)');
   ok(errors.length === 0, 'no JS errors/console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(fails ? `\n${fails} FAILED` : '\nAll e2e checks passed');
   ws.close(); ch.kill(); await sleep(300); try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}

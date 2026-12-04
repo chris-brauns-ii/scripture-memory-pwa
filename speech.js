@@ -4,15 +4,78 @@
   'use strict';
   var SR = root.SpeechRecognition || root.webkitSpeechRecognition;
 
+  // ---------------- Debug audio clip (Web Speech path) ----------------
+  // Best-effort and fully isolated from recognition: its own short-lived mic stream, every call wrapped, and any failure only
+  // reports through o.onClipFailure so the app can turn clip capture off for the session. Recognition never waits on it.
+  var CONFLICT_RMS = 0.04;   // louder than steady cabin noise; speech into a phone mic peaks well above this
+  function peakRms(samples) {
+    var win = 1600, peak = 0;
+    for (var i = 0; i < samples.length; i += win) {
+      var n = Math.min(win, samples.length - i), s = 0;
+      for (var j = 0; j < n; j++) s += samples[i + j] * samples[i + j];
+      var r = Math.sqrt(s / n); if (r > peak) peak = r;
+    }
+    return Math.round(peak * 10000) / 10000;
+  }
+  function pickMime() {
+    return ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].filter(function (m) { return root.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m); })[0];
+  }
+  function withTimeout(p, ms) { return Promise.race([p, new Promise(function (r) { setTimeout(function () { r(null); }, ms); })]); }
+  function startClipRecorder(onFail) {
+    var h = { started: false, failed: null, startOffsetMs: null }, t0 = Date.now(), rec = null, stream = null, chunks = [], ended = false;
+    function fail(why) { if (h.failed) return; h.failed = why; try { onFail && onFail(why); } catch (e) {} closeStream(); }
+    function closeStream() { if (stream) { try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} stream = null; } }
+    try {
+      if (!root.MediaRecorder || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('MediaRecorder or getUserMedia is not available');
+      navigator.mediaDevices.getUserMedia({ audio: true }).then(function (s) {
+        stream = s;
+        if (ended) { closeStream(); return; }
+        try {
+          var mime = pickMime();
+          rec = new MediaRecorder(s, mime ? { mimeType: mime } : undefined);
+          rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+          rec.onerror = function (e) { fail('recorder error: ' + ((e && e.error && e.error.name) || 'unknown')); };
+          rec.start(250);
+          h.started = true; h.startOffsetMs = Date.now() - t0;
+        } catch (e) { fail('recorder could not start: ' + (e && e.name || e)); }
+      }, function (e) { fail('mic not available for the clip: ' + (e && e.name || e)); });
+    } catch (e) { fail(String(e && e.message || e)); }
+    /** Ends the clip. Resolves {blob, mime, ms, startOffsetMs, peakRms} or null; never rejects, never waits long. */
+    h.stop = function () {
+      ended = true;
+      if (!rec || h.failed) { closeStream(); return Promise.resolve(null); }
+      var tStop = Date.now();
+      return withTimeout(new Promise(function (res) {
+        function fin() {
+          closeStream();
+          if (!chunks.length) { res(null); return; }
+          var blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' }), clip = { blob: blob, mime: blob.type, ms: tStop - t0 - (h.startOffsetMs || 0), startOffsetMs: h.startOffsetMs, peakRms: null };
+          withTimeout(toMono16k(blob).then(peakRms), 3000).then(function (p) { clip.peakRms = p; res(clip); }, function () { res(clip); });
+        }
+        try { if (rec.state === 'inactive') { fin(); return; } rec.onstop = fin; rec.stop(); } catch (e) { fin(); }
+      }), 6000).catch(function () { return null; });
+    };
+    h.abort = function () { ended = true; try { if (rec && rec.state !== 'inactive') { rec.onstop = null; rec.stop(); } } catch (e) {} closeStream(); };
+    return h;
+  }
+
   // ---------------- Web Speech API ----------------
   function webSpeech(o) {
-    var rec = new SR(), finished = false, heard = false, silenceT = null, startT = null, text = '', stopping = false;
+    var rec = new SR(), finished = false, heard = false, silenceT = null, startT = null, text = '', stopping = false, clipH = null;
+    var t0 = Date.now(), firstResultMs = null, interims = [], alts = null, conf = null;
     rec.continuous = true; rec.interimResults = true; rec.lang = o.lang || 'en-US'; rec.maxAlternatives = 1;
     function finish(reason) {
       if (finished) return; finished = true;
       clearTimeout(silenceT); clearTimeout(startT);
       try { rec.abort(); } catch (e) {}
-      o.onDone(text.replace(/\s+/g, ' ').trim(), reason);
+      var final = text.replace(/\s+/g, ' ').trim(), clipP = clipH ? clipH.stop() : null;
+      if (clipP && !final) {
+        // Nothing recognised although the recorder was running: if the clip holds speech-level audio the recorder may be
+        // starving the recogniser (a known iOS risk), so tell the app to stop recording for the session.
+        clipP.then(function (c) { if (c && c.peakRms > CONFLICT_RMS && c.ms > 3000 && o.onClipFailure) o.onClipFailure('recogniser returned nothing while the clip held speech-level audio (possible mic conflict)'); });
+      }
+      o.onDone(final, reason, { engine: 'webspeech', reason: reason, listenMs: Date.now() - t0, firstResultMs: firstResultMs, interims: interims, alternatives: alts, confidence: conf,
+        clip: clipP, clipStatus: !o.recordClip ? 'off' : !clipH ? 'off' : clipH.failed ? 'failed: ' + clipH.failed : clipH.started ? 'recorded' : 'not-started' });
     }
     function armSilence() {
       clearTimeout(silenceT);
@@ -25,14 +88,27 @@
       var t = '';
       for (var i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript + ' ';
       text = t; o.onInterim && o.onInterim(t.trim());
+      try {   // debug-only capture; must never affect recognition
+        if (firstResultMs == null) firstResultMs = Date.now() - t0;
+        var tt = t.trim(); if (interims.length < 30 && (!interims.length || interims[interims.length - 1].text !== tt)) interims.push({ t: Date.now() - t0, text: tt });
+        var c = [], a = [];
+        for (var k = 0; k < ev.results.length; k++) {
+          c.push(ev.results[k][0].confidence == null ? null : Math.round(ev.results[k][0].confidence * 1000) / 1000);
+          for (var m = 1; m < (ev.results[k].length || 1); m++) a.push({ result: k, transcript: ev.results[k][m].transcript, confidence: ev.results[k][m].confidence });
+        }
+        conf = c; alts = a.length ? a : null;
+      } catch (e) {}
       armSilence();
     };
     rec.onerror = function (ev) {
       if (ev.error === 'no-speech' || ev.error === 'aborted') return;   // handled by onend / timers
       if (finished) return; finished = true; clearTimeout(silenceT); clearTimeout(startT);
+      var conflict = !!(clipH && (clipH.started || clipH.failed === null) && ev.error === 'audio-capture');
+      if (clipH) clipH.abort();
+      if (conflict && o.onClipFailure) o.onClipFailure('recogniser reported audio-capture while the clip recorder was active');
       o.onError && o.onError(ev.error === 'not-allowed' || ev.error === 'service-not-allowed'
         ? 'Microphone / speech permission was denied. Allow it in your browser settings, or use "Type it".'
-        : 'Speech recognition error: ' + ev.error);
+        : 'Speech recognition error: ' + ev.error, conflict ? { clipConflict: true } : undefined);
     };
     rec.onend = function () {
       if (finished) return;
@@ -40,10 +116,12 @@
       finish(heard ? 'ended' : 'no-speech');
     };
     try { rec.start(); } catch (e) { setTimeout(function () { o.onError && o.onError('Could not start the microphone: ' + e.message); }, 0); finished = true; }
+    // Recognition is already running; only now try the best-effort recorder beside it.
+    if (!finished && o.recordClip) { try { clipH = startClipRecorder(o.onClipFailure); } catch (e) { clipH = null; } }
     startT = setTimeout(function () { if (!heard) { try { rec.stop(); } catch (e) {} setTimeout(function () { finish('no-speech'); }, 500); } }, o.initialWaitMs || 12000);
     return {
       stop: function () { try { rec.stop(); } catch (e) {} setTimeout(function () { finish('done'); }, 700); },
-      cancel: function () { finished = true; clearTimeout(silenceT); clearTimeout(startT); try { rec.abort(); } catch (e) {} }
+      cancel: function () { finished = true; clearTimeout(silenceT); clearTimeout(startT); try { rec.abort(); } catch (e) {} if (clipH) clipH.abort(); }
     };
   }
 
@@ -89,7 +167,13 @@
 
   function whisper(o) {
     var finished = false, rec, chunks = [], ctx, raf, speaking = false, lastVoice = 0, startedAt = Date.now(), cancelled = false;
-    function done(text, reason) { if (finished) return; finished = true; cancelAnimationFrame(raf); o.onDone(text, reason); }
+    var meta = { engine: 'whisper', listenMs: null, firstResultMs: null, transcribeMs: null, interims: [], alternatives: null, confidence: null, clip: null, clipStatus: o.recordClip ? 'whisper-reused' : 'off' };
+    var recStart = 0, recStop = 0, transcribeStart = 0;
+    function done(text, reason) {
+      if (finished) return; finished = true; cancelAnimationFrame(raf);
+      meta.reason = reason; if (transcribeStart) meta.transcribeMs = Date.now() - transcribeStart;
+      o.onDone(text, reason, meta);
+    }
     function fail(msg) { if (finished) return; finished = true; cancelAnimationFrame(raf); o.onError && o.onError(msg); }
     loadWhisper(o.model, function (p) { o.onState && o.onState('model', p); }).then(function (pipe) {
       if (cancelled) return null;
@@ -100,14 +184,18 @@
         rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
         rec.onstop = function () {
           if (cancelled || finished) return;
-          if (!speaking) { done('', 'no-speech'); return; }   // Whisper hallucinates words on silence
+          recStop = Date.now(); meta.listenMs = recStop - recStart;
+          if (!speaking) { meta.clipStatus = o.recordClip ? 'silent (not kept)' : 'off'; done('', 'no-speech'); return; }   // Whisper hallucinates words on silence
           o.onState && o.onState('transcribing');
           var blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
           toMono16k(blob).then(function (audio) {
+            // The audio Whisper already recorded is the clip: no second recorder, no extra mic use.
+            if (o.recordClip) { try { meta.clip = Promise.resolve({ blob: blob, mime: blob.type, ms: meta.listenMs, startOffsetMs: 0, peakRms: peakRms(audio) }); } catch (e) {} }
+            transcribeStart = Date.now();
             return pipe(audio, { chunk_length_s: 30, stride_length_s: 5 });
           }).then(function (r) { done((r.text || '').trim(), 'whisper'); }, function (e) { fail('Whisper failed: ' + (e && e.message || e)); });
         };
-        rec.start(250);
+        rec.start(250); recStart = Date.now();
         o.onState && o.onState('listening');
         // simple energy VAD on the same stream
         var AC = root.AudioContext || root.webkitAudioContext; ctx = new AC();

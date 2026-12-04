@@ -23,10 +23,11 @@ drop-in upload; use the folder version for install-to-home-screen and offline su
 | `scheduler.js` | **pure** card state: block tally/days, review taper, fail rules, demo spread |
 | `speech.js` | Web Speech API engine + optional in-browser Whisper (transformers.js from CDN) |
 | `store.js` | localStorage wrapper + default settings |
+| `debuglog.js` | attempt debug log (IndexedDB), audio-clip retention, zip/CSV export (pure helpers unit-tested) |
 | `library-verses.js` | 195 already-memorized verses (ESV from esv.org, 4 NIV from biblegateway.com) in Long Term review |
 | `seeds.js` | Optional Demo walkthrough only: ESV Philippians 2:3–10 |
 | `sw.js`, `manifest.json`, `icons/` | PWA offline shell + install metadata |
-| `tests/` | `grading.test.js`, `scheduler.test.js` (Node), `e2e-headless.js` (Chrome via CDP) |
+| `tests/` | `grading.test.js`, `scheduler.test.js`, `debuglog.test.js` (Node), `e2e-headless.js` (Chrome via CDP) |
 
 ## Method as implemented
 * **Block phase (repeat to remember):** day 1–5 targets 25/20/15/10/5 reps (75 total; **1 rep/day in Demo mode**). A rep counts only if the
@@ -97,3 +98,9 @@ accent. Design tokens and layout notes are in `DESIGN.md`. Fonts are self-hosted
 Grotesk, and Newsreader, SIL Open Font License, with license texts) and cached by the service worker, so the app
 looks the same offline. Structure: Today (verse cite, day pips, three-stage path), a full-screen recite session,
 Verses, Progress (tally-mark history), Settings. Recitation behavior is unchanged from sm-v8.
+
+## Debug log (sm-v15)
+
+Every recite attempt (new-verse reps, reviews, correct repeats, endless) is saved on the phone in IndexedDB (`sm-debug`): what was heard (final and interim text, confidence/alternatives when the browser gives them), the verse text, the diff, score, thresholds, the pass/fail decision and why, tapped mic-error words, hint use, listen and result timings, app version and user agent. Spoken attempts also keep a short audio clip (Web Speech: a MediaRecorder on its own mic stream, started just after recognition so recognition never waits on it; Whisper: the audio it already records). If the recorder fails, or recognition returns nothing while the clip holds loud audio, or the recogniser reports `audio-capture`, clip capture switches off for the session (recognition carries on) and the log says why.
+
+Settings → Debug log: attempt / clip counts and storage, the "Save audio clips for debugging" switch (on by default; newest 14 days or 300 clips, whichever is fewer), **Export log + audio** (a zip with `attempts.json`, `attempts.csv`, `audio/<timestamp>_<ref>.<ext>`, shared through the share sheet or downloaded) and **Clear debug log**. Nothing leaves the phone until you export. Grading and scheduling are untouched.

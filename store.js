@@ -24,7 +24,8 @@
     correctRepeats: 3, blockMode: 'stay',          // 'stay' on a card until its day is done | 'cycle'
     autoAdvanceMs: 1800, autoListen: true,
     dayOffset: 0, demoDayOffset: 0,
-    demoMode: false, sound: true
+    demoMode: false, sound: true,
+    saveClips: true                                // debug log: keep a short audio clip of each spoken attempt
   };
   root.Store = {
     DEFAULTS: DEFAULTS,

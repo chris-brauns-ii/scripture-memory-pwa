@@ -69,7 +69,7 @@
       log = Store.loadLog(false);
     }
     saveSettings();
-    study.cardId = null; study.lastCardId = null; study.correction = null; study.free = false; study.result = null; study.mode = 'idle'; study.inSession = false; study.endless = false; study.endlessSeen = [];
+    study.cardId = null; study.lastCardId = null; study.correction = null; study.free = false; study.result = null; study.mode = 'idle'; study.inSession = false; study.endless = false; study.endlessSeen = []; study.marks = [];
     study.banner = on ? 'Demo mode is on. Every count is 1 (one recitation per block day, one correct repeat after a miss) so you can walk through all 8 cards. Your real progress is saved separately.' : 'Back to your real progress.';
     if (tab !== 'study') tab = 'study';
     setTab();
@@ -298,7 +298,7 @@
     resetCardUi();
     study.cardId = next ? next.id : null;
     if (!next) {
-      study.inSession = false; study.marks = []; study.paused = false; study.typed = false; study.idleRetries = 0;
+      study.inSession = false; study.paused = false; study.typed = false; study.idleRetries = 0;
       if (study.note) { toast(study.note, 3500); study.note = ''; clearTimeout(study.noteTimer); }
     }
     if (next && S.inRecovery(next) && !study.correction) {
@@ -609,7 +609,7 @@
   function stopEndless() {
     if (study.sess) { study.sess.cancel(); study.sess = null; }
     settlePending(); Speech.releaseStream();
-    study.marks = []; study.paused = false; study.typed = false;
+    study.paused = false; study.typed = false;
     study.endless = false;
     study.endlessSeen = [];
     study.free = false;
@@ -627,7 +627,7 @@
     if (study.endless) { stopEndless(); return; }
     if (study.sess) { study.sess.cancel(); study.sess = null; }
     settlePending(); Speech.releaseStream();
-    study.marks = []; study.paused = false; study.typed = false; study.mode = 'idle';
+    study.paused = false; study.typed = false; study.mode = 'idle';
     study.inSession = false; study.msg = ''; study.hint = 0;
     if (study.free) { study.free = false; study.cardId = null; }
     setTab();
@@ -709,6 +709,7 @@
       view.appendChild(h('article', { class: 'hero done' },
         h('h3', { class: 'ref' }, cards.length ? 'All done for today' : 'No verses yet'),
         cards.length ? h('p', { class: 'detail' }, 'Next verses are due ' + (upcoming[0] ? (upcoming[0] <= t ? 'now' : 'on ' + upcoming[0]) : 'later') + '.' + (canEndless ? ' You can keep going with long-term verses without changing their due dates.' : '')) : h('p', { class: 'detail' }, 'Add a verse in the Verses tab.'),
+        sessionTallyBlock(),
         canEndless ? h('button', { class: 'btn primary big begin', onclick: startEndless, 'aria-label': 'Start endless review' }, 'Endless review') : (cards.length ? h('button', { class: 'btn', onclick: function () { tab = 'verses'; setTab(); } }, 'Practice') : null)));
     } else {
       var d = S.describe(card, t, cfg), inBlock = card.phase === 'block' && !study.free;
@@ -811,21 +812,95 @@
     return parts.length ? 'This session: ' + parts.join(', ') : 'No attempts yet this session';
   }
 
+  function hash01(i, salt) {
+    var x = ((i + 1) * 374761393 + (salt + 3) * 668265263) >>> 0;
+    x = Math.imul(x ^ (x >>> 13), 1274126177) >>> 0;
+    return (x & 65535) / 65535;
+  }
+  function lerpJ(i, salt, a, b) { return a + (b - a) * hash01(i, salt); }
+  function qPath(x0, y0, x1, y1, i, salt) {
+    var mx = (x0 + x1) / 2 + lerpJ(i, salt, -0.85, 0.85);
+    var my = (y0 + y1) / 2 + lerpJ(i, salt + 9, -0.55, 0.55);
+    return 'M' + x0.toFixed(2) + ' ' + y0.toFixed(2) + ' Q' + mx.toFixed(2) + ' ' + my.toFixed(2) + ' ' + x1.toFixed(2) + ' ' + y1.toFixed(2);
+  }
+  function svgNode(name, attrs) {
+    var e = document.createElementNS('http://www.w3.org/2000/svg', name), k;
+    for (k in attrs) if (Object.prototype.hasOwnProperty.call(attrs, k)) e.setAttribute(k, attrs[k]);
+    return e;
+  }
+  function ensurePencilDefs() {
+    if (document.getElementById('pencil-defs')) return;
+    var svg = svgNode('svg', { id: 'pencil-defs', width: '0', height: '0', 'aria-hidden': 'true' });
+    svg.innerHTML = '<defs><filter id="pencil-grain" x="-25%" y="-25%" width="150%" height="150%">' +
+      '<feTurbulence type="fractalNoise" baseFrequency="1.15" numOctaves="2" seed="3" result="n"/>' +
+      '<feDisplacementMap in="SourceGraphic" in2="n" scale="0.55" xChannelSelector="R" yChannelSelector="G"/>' +
+      '</filter></defs>';
+    document.body.appendChild(svg);
+  }
+  function addPencilStroke(parent, d, kind, isSlash, pop) {
+    var g = svgNode('g', { class: 'tm-' + kind + (isSlash ? ' tm-slash' : '') + (pop ? ' tm-pop' : ''),
+      'data-kind': kind });
+    g.appendChild(svgNode('path', { class: 'tm-ghost', d: d }));
+    g.appendChild(svgNode('path', { class: 'tm-stroke', d: d }));
+    parent.appendChild(g);
+    return g;
+  }
+  function pencilGroup(slice, startIndex, pulseIdx) {
+    var n = slice.length, w = n === 5 ? 30 : 5 + n * 5.2;
+    var svg = svgNode('svg', {
+      class: 'tm-group' + (n === 5 ? ' is-five' : ''),
+      viewBox: '0 0 ' + w.toFixed(1) + ' 22',
+      width: String(w), height: '22',
+      'data-n': String(n), 'aria-hidden': 'true'
+    });
+    var xs = [5, 10, 15, 20];
+    slice.forEach(function (m, local) {
+      var idx = startIndex + local, d, x, tilt, top, bot;
+      if (n === 5 && local === 4) {
+        d = qPath(lerpJ(idx, 1, 1.8, 2.6), lerpJ(idx, 2, 18.6, 20.1),
+                  lerpJ(idx, 3, 27.0, 28.4), lerpJ(idx, 4, 2.5, 3.9), idx, 5);
+        addPencilStroke(svg, d, m.k, true, pulseIdx === idx);
+        return;
+      }
+      x = xs[local] + lerpJ(idx, 6, -0.35, 0.35);
+      tilt = lerpJ(idx, 7, -0.85, 0.85);
+      top = lerpJ(idx, 8, 2.3, 3.5);
+      bot = lerpJ(idx, 9, 18.5, 20.1);
+      d = qPath(x, top, x + tilt, bot, idx, 10);
+      addPencilStroke(svg, d, m.k, false, pulseIdx === idx);
+    });
+    return svg;
+  }
+  function fillMarkRow(row, marks, pulseLast) {
+    ensurePencilDefs();
+    clear(row);
+    var total = marks.length, start = 0, i, slice, pulseIdx;
+    if (total > MARK_CAP) {
+      start = total - MARK_CAP;
+      start = start - (start % 5);
+    }
+    if (start > 0) row.appendChild(h('span', { class: 'tm-more' }, '+' + start));
+    pulseIdx = pulseLast && total ? total - 1 : -1;
+    for (i = start; i < total; i += 5) {
+      slice = marks.slice(i, i + 5);
+      row.appendChild(pencilGroup(slice, i, pulseIdx));
+    }
+    row.setAttribute('aria-label', marksSummary());
+  }
+  function sessionTallyBlock() {
+    if (!study.marks || !study.marks.length) return null;
+    var row = h('div', { class: 'tm-row', role: 'img' });
+    fillMarkRow(row, study.marks, false);
+    return h('div', { class: 'session-tally' },
+      h('p', { class: 'tallytxt' }, marksSummary()),
+      row);
+  }
   function updateMarks(n) {
     var key = study.marks.map(function (m) { return m.k.charAt(0); }).join('');
     if (key === n.marksKey) return;
     var grew = study.marks.length > n.markCount;
     n.marksKey = key; n.markCount = study.marks.length;
-    clear(n.marks);
-    var total = study.marks.length, shown = study.marks.slice(-MARK_CAP);
-    if (total > shown.length) n.marks.appendChild(h('span', { class: 'tm-more' }, '+' + (total - shown.length)));
-    shown.forEach(function (m, i) {
-      var label = m.k === 'new' ? 'New verse, correct' : m.k === 'review' ? 'Review, correct' : 'Missed';
-      var el = h('span', { class: 'tm tm-' + m.k, title: label });
-      if (grew && i === shown.length - 1) el.classList.add('tm-pop');
-      n.marks.appendChild(el);
-    });
-    n.marks.setAttribute('aria-label', marksSummary());
+    fillMarkRow(n.marks, study.marks, grew);
   }
 
   function promptFor(card, r, failing) {
@@ -1168,7 +1243,7 @@
     if (tab !== 'study') {
       if (study.sess) { study.sess.cancel(); study.sess = null; if (study.mode === 'listening') study.mode = 'idle'; }
       if (study.result && !study.result.committed) { settlePending(); study.mode = 'idle'; }
-      Speech.releaseStream(); clearTimeout(study.timer); study.inSession = false; study.marks = []; study.paused = false;
+      Speech.releaseStream(); clearTimeout(study.timer); study.inSession = false; study.paused = false;
       if (study.endless) { study.endless = false; study.endlessSeen = []; study.cardId = null; study.correction = null; study.result = null; study.mode = 'idle'; }
     }
     window.scrollTo(0, 0);

@@ -97,7 +97,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(await ev('window.__sm.state().cards[0].blockReps') === 0, 'block: wrong verse not counted');
   ok(!(await ev('!!document.querySelector(".result")')) && /Too short|Wrong or too-different|Nothing heard/.test(await ev('document.querySelector(".s-status").textContent')), 'block: miss shows a short reason inline, no result screen');
   ok(!(/Match |Heard:/.test(await ev('document.body.innerText'))), 'block: fail has no percent line or heard quote');
-  ok(await ev('document.querySelectorAll(".tm-row .tm-fail").length') >= 1, 'block: the tally row adds an outlined miss mark');
+  ok(await ev('document.querySelectorAll(".tm-row .tm-fail").length') >= 1, 'block: the tally row adds a faded miss stroke');
   await sleep(2100);
   ok(await ev('window.__sm.state().study.mode') === 'listening', 'block: after a miss the mic restarts by itself (no Try again tap)');
   await ev(`window.__sm.gradeAttempt(${JSON.stringify(V[3].toLowerCase().replace(/[,.]/g, ''))})`);
@@ -107,11 +107,14 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(!(await ev('!!document.querySelector(".result")')), 'block: no result panel after a pass');
   ok(!(/Match |Counted/.test(await ev('document.body.innerText'))), 'block: no percent-match or Counted copy after a pass');
   ok(await ev('document.querySelectorAll(".tm-row .tm-new").length') >= 1, 'block: the tally row shows a green new-verse mark');
-  const newBg = await ev('getComputedStyle(document.querySelector(".tm-new")).backgroundColor');
-  const accentBg = await ev('(()=>{const e=document.createElement("i");e.style.color="var(--color-accent)";document.body.appendChild(e);const c=getComputedStyle(e).color;e.remove();return c})()');
-  ok(newBg === accentBg, 'tally: new-verse marks use the Garden accent green (' + newBg + ')');
+  const newInk = await ev('getComputedStyle(document.querySelector(".tm-new")).color');
+  const accentInk = await ev('(()=>{const e=document.createElement("i");e.style.color="var(--color-accent)";document.body.appendChild(e);const c=getComputedStyle(e).color;e.remove();return c})()');
+  ok(newInk === accentInk, 'tally: new-verse marks use the Garden accent green (' + newInk + ')');
+  ok(await ev('!!document.querySelector(".tm-group .tm-stroke")'), 'tally: marks are pencil strokes, not bars');
   for (let i = 0; i < 24; i++) { await ev(`window.__sm.gradeAttempt(${JSON.stringify(V[3])})`); }
   ok(await ev('window.__sm.state().cards[0].blockReps') === 25, 'block: 25 reps reached on day 1');
+  ok(await ev('document.querySelectorAll(".tm-row .tm-group.is-five").length') >= 5 && await ev('document.querySelectorAll(".tm-row .tm-group.is-five .tm-slash").length') >= 5, 'tally: every fifth stroke is a diagonal across a group of four');
+  ok(await ev('document.querySelector(".tm-group.is-five").getAttribute("data-n")') === '5', 'tally: a finished group reports five strokes');
   ok(/Day 1 complete/.test(await ev('document.body.innerText')), 'block: day-complete toast');
   await sleep(200);
   ok(await ev('window.__sm.state().study.cardId') !== 'e2e-block', 'block: queue moved on to next card after day complete');
@@ -257,15 +260,18 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(Aafter.due === Aexp && Aafter.due > AP.today, 'autopilot: the pass rescheduled the first verse exactly as recordReview does (' + Aafter.due + ')');
   ok(await ev('window.__sm.state().study.cardId') === AP.B.id && /\d/.test(await ev('document.querySelector(".session .cite").textContent')), 'autopilot: the next verse is up');
   ok(await ev('document.querySelectorAll(".tm-row .tm-review").length') === 1 && await ev('document.querySelectorAll(".tm-row .tm-new").length') === 0, 'autopilot: the pass added one review mark');
-  const revBg = await ev('getComputedStyle(document.querySelector(".tm-review")).backgroundColor');
-  ok(revBg !== newBg, 'tally: review marks are a different Garden colour from new-verse marks (' + revBg + ' vs ' + newBg + ')');
+  const revInk = await ev('getComputedStyle(document.querySelector(".tm-review")).color');
+  const warnInk = await ev('(()=>{const e=document.createElement("i");e.style.color="var(--color-warn)";document.body.appendChild(e);const c=getComputedStyle(e).color;e.remove();return c})()');
+  ok(revInk === warnInk && revInk !== newInk, 'tally: review marks use the Garden ochre, not the new-verse green (' + revInk + ')');
   await sleep(400);
   ok(await ev('window.__sm.state().study.mode') === 'listening', 'autopilot: the mic is already listening for the next verse');
   // a miss on B: inline diff, outlined mark, tone only, then the correction rule runs hands-free
   await ev('window.__sm.gradeAttempt("totally wrong words here")');
   await sleep(150);
   ok(await ev('!!document.querySelector(".s-prompt .diff .w.bad")') && !(await ev('!!document.querySelector(".result, .verdict")')), 'autopilot: a miss shows the word-diff inline, no report screen');
-  ok(await ev('document.querySelectorAll(".tm-row .tm-fail").length') === 1 && await ev('getComputedStyle(document.querySelector(".tm-fail")).backgroundColor') === 'rgba(0, 0, 0, 0)', 'tally: a miss is an outlined, unfilled mark');
+  ok(await ev('document.querySelectorAll(".tm-row .tm-fail").length') === 1, 'tally: a miss is its own faded stroke');
+  ok(await ev('getComputedStyle(document.querySelector(".tm-fail .tm-stroke")).strokeDasharray') !== 'none', 'tally: a miss uses a dashed pencil stroke');
+  ok(await ev('parseFloat(getComputedStyle(document.querySelector(".tm-fail")).opacity) < 1'), 'tally: a miss is lighter than a pass stroke');
   ok(await ev('document.querySelector(".rorb").classList.contains("is-bad")'), 'autopilot: the orb shows the miss without leaving the view');
   await sleep(3700);
   const Bafter = await ev(`window.__sm.state().cards.find(c=>c.id===${JSON.stringify(AP.B.id)})`);
@@ -281,6 +287,8 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   for (let i = 0; i < 2; i++) { await ev(`window.__sm.gradeAttempt(${JSON.stringify(AP.B.text)})`); await sleep(950); }
   ok(await ev('!!document.querySelector(".hero.done")') && await ev('!document.querySelector("#recite")'), 'autopilot: when the queue is done it flows straight to the all-done screen');
   ok(await ev('[...document.querySelectorAll(".hero.done button")].some(b=>b.textContent==="Endless review")'), 'autopilot: all-done offers Endless review');
+  ok(await ev('!!document.querySelector(".hero.done .tm-row")') && await ev('document.querySelectorAll(".hero.done .tm-review").length') === 4 && await ev('document.querySelectorAll(".hero.done .tm-fail").length') === 1, 'autopilot: all-done keeps the session tally on the page');
+  ok(await ev('!!document.querySelector(".hero.done .tm-group.is-five .tm-slash")'), 'tally: the all-done row still groups a finished set of five');
   const Bend = await ev(`window.__sm.state().cards.find(c=>c.id===${JSON.stringify(AP.B.id)})`);
   ok(Bend.due === Bexp.due && Bend.consecutiveFails === 1 && Bend.pendingCorrection == null, 'autopilot: correct repeats cleared the recovery without moving the due date');
   const corrLog = await ev(`window.__sm.state().log.filter(e=>e.cardId===${JSON.stringify(AP.B.id)} && e.phase==='correction' && e.grade==='pass').length`);
@@ -352,7 +360,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(await ev('JSON.stringify(window.__sm.state().cards.map(c=>({id:c.id,due:c.due,lastAttempt:c.lastAttempt||null,reviewCount:c.reviewCount||0,consecutiveFails:c.consecutiveFails||0,phase:c.phase,pending:c.pendingCorrection||null})))') === dueSnap, 'endless: Stop does not touch due dates');
 
   ok(await ev('document.fonts.ready.then(()=>document.fonts.check("16px Newsreader") && document.fonts.check("16px Vollkorn") && document.fonts.check("16px Hanken Grotesk"))'), 'self-hosted Newsreader, Vollkorn and Hanken Grotesk are loaded');
-  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v12"))'), 'service worker cache is sm-v12 (includes fonts)');
+  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v13"))'), 'service worker cache is sm-v13 (includes fonts)');
   ok(errors.length === 0, 'no JS errors/console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(fails ? `\n${fails} FAILED` : '\nAll e2e checks passed');
   ws.close(); ch.kill(); await sleep(300); try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}

@@ -1170,3 +1170,9 @@ body.in-session #view { padding: 0; }
 .trnote { margin: 0; font-family: var(--font-body); font-size: var(--text-sm); line-height: var(--leading-snug); color: var(--color-ink-2); border-left: 2px solid var(--color-warn); padding-left: var(--space-xs); max-width: 32em; }
 .s-status.note { color: var(--color-ink-2); }
 .diff .w.bad.sub small { margin-right: var(--space-2xs, 4px); font-size: 0.8em; text-decoration: line-through; opacity: 0.8; }
+
+/* Sync & backup (Settings) */
+.cloud-who { margin: var(--space-sm) 0 0; overflow-wrap: anywhere; }
+.cloud-msg { margin: var(--space-sm) 0 0; min-height: 1.4em; }
+.cloud-msg.err { color: var(--color-error); font-size: var(--text-sm); }
+.srow input[type="email"], .srow input[type="text"] { min-width: 0; width: 100%; grid-column: 1 / -1; }

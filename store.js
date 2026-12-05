@@ -33,7 +33,7 @@
   root.Store = {
     DEFAULTS: DEFAULTS,
     loadCards: function (demo) { return get(keys(demo).cards, null); },
-    saveCards: function (c, demo) { return set(keys(demo).cards, c); },
+    saveCards: function (c, demo) { var ok = set(keys(demo).cards, c); if (!demo && typeof root.Store.onCardsSaved === 'function') { try { root.Store.onCardsSaved(c); } catch (e) {} } return ok; },
     loadLog: function (demo) { return get(keys(demo).log, []); },
     saveLog: function (l, demo) { return set(keys(demo).log, l); },
     loadEndlessResume: function (demo) { return get(keys(demo).endlessResume, null); },
@@ -43,6 +43,7 @@
     clearAll: function () {
       Object.keys(K).forEach(function (k) { try { localStorage.removeItem(K[k]); } catch (e) {} delete mem[K[k]]; });
       try { localStorage.removeItem('sm.debug.fallback'); } catch (e) {}
+      ['sm.cloud.meta', 'sm.cloud.sync', 'sm.cloud.verses', 'sm.cloud.pending'].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} });
     },
     clearDemo: function () {
       [K.demoCards, K.demoLog, K.demoEndlessResume].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} delete mem[k]; });

@@ -336,6 +336,21 @@
     }).catch(function (e) { setError(e); return { records: fb, clips: [] }; });
   }
 
+  /** Records only (no audio blobs), newest and oldest alike; used by cloud sync. */
+  function listRecords() {
+    var fb = fallbackLoad();
+    if (!supported()) return Promise.resolve(fb);
+    return enqueue(function () { return openDb().then(allRecords).then(function (recs) { return mergeRecords(recs, fb); }); })
+      .catch(function (e) { setError(e); return fb; });
+  }
+  /** One attempt's saved clip: {blob, mime} or null. */
+  function getClip(id) {
+    if (!supported()) return Promise.resolve(null);
+    return enqueue(function () { return openDb().then(function (db) { return req(db.transaction('clips').objectStore('clips').get(id)); }); })
+      .then(function (c) { return c && c.blob ? { blob: c.blob, mime: c.mime || c.blob.type || '' } : null; })
+      .catch(function (e) { setError(e); return null; });
+  }
+
   function resultsToCsv(entries) {
     var cols = ['timestamp', 'ref', 'phase', 'transcript', 'grade', 'errors', 'overridden', 'detail', 'via', 'id'];
     return cols.join(',') + '\n' + (entries || []).map(function (e) {
@@ -379,7 +394,7 @@
 
   return {
     LIMITS: LIMITS, FALLBACK_KEY: FALLBACK_KEY, supported: supported, add: add, update: update, prune: prune, stats: stats, clear: clearAll, buildExport: buildExport,
-    lastError: lastError,
+    lastError: lastError, listRecords: listRecords, getClip: getClip,
     // pure helpers (unit-tested)
     crc32: crc32, buildZip: buildZip, readZip: readZip, toCsv: toCsv, CSV_COLS: CSV_COLS, planPrune: planPrune, clipFileName: clipFileName, extFor: extFor,
     fallbackLoad: fallbackLoad, fallbackPut: fallbackPut, fallbackClear: fallbackClear, resultsToCsv: resultsToCsv

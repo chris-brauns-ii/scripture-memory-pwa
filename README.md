@@ -112,3 +112,8 @@ Settings → Debug log: attempt / clip counts and storage, the "Save audio clips
 - **Whisper re-reads the recording** for Review, Endless, Practice and Correction (Settings > "Grade Review and Endless with": Whisper / Whisper-or-browser-speech-whichever-is-cleaner / browser speech only). Browser speech still shows live words. New Verses (loose grading) stays on browser speech. If the model is not downloaded yet, errors, times out (25 s) or returns far fewer words, browser speech grades as before. Three failures in a row pause Whisper for the session.
 - **Translation notes.** A missed word that belongs to the other translation of the same verse gets "is the ESV wording. This card is NIV, so it still counts as a miss."
 - **Clip capture** is only paused on a real recorder or audio-capture error, or after 3 loud no-result listens in a row.
+
+
+## Cloud sync (sm-v20, optional)
+
+Settings > Sync & backup signs in with an emailed 6-digit code. Signed in, the app uploads every attempt and its audio clip, syncs card progress between devices (last write wins per card) and reads the verse list from Supabase. Signed out or offline it behaves exactly as before. Setup steps, schema and queries: [SUPABASE.md](SUPABASE.md). supabase-js is vendored (pinned 2.120.0 UMD, `vendor/`), so offline use and the service worker keep working.

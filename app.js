@@ -19,6 +19,8 @@
   function applyLibraryImport(existing, t) {
     return S.migrateLibrary(existing || [], window.LIBRARY_VERSES || [], window.SEED_VERSES || [], t);
   }
+  // Cloud sync (cloud.js) is optional; changes the app makes by itself (library import, day roll-over) must not look like progress edits.
+  function quietly(fn) { return window.Cloud ? window.Cloud.quiet(fn) : fn(); }
   var cards = Store.loadCards(isDemo());
   var log = Store.loadLog(isDemo());
   if (isDemo() && (!cards || !cards.length || settings.demoSeedVersion !== S.DEMO_SEED_VERSION)) {
@@ -30,7 +32,7 @@
     var imported = applyLibraryImport(cards, today());
     if (!cards || !cards.length || imported.changed) {
       cards = imported.cards;
-      Store.saveCards(cards, false);
+      quietly(function () { Store.saveCards(cards, false); });
     }
   }
   var tab = 'study';
@@ -42,7 +44,7 @@
   // ---------- debug log (on-device, IndexedDB) ----------
   // One record per recite attempt, written at the same moments the existing results log is. Recording never touches grading,
   // scheduling or the UI: every write is asynchronous, queued and failure-tolerant.
-  var APP_VERSION = 'sm-v19';
+  var APP_VERSION = 'sm-v20';
   var SESSION_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   var VOICE_RMS = 0.02;
   var clipState = { off: false, reason: '', suspects: 0 };   // off: a recorder failure turned clip capture off for this session
@@ -119,7 +121,7 @@
   function syncAll() {
     var t = today(), cfg = schedCfg(), changed = false;
     cards = cards.map(function (c) { var n = S.syncBlock(c, t, cfg); if (n.blockDay !== c.blockDay) changed = true; return n; });
-    if (changed) saveCards();
+    if (changed) quietly(saveCards);
   }
 
   /** Switch decks. Turning demo on (or Reset) reseeds the 8 hardcoded stage cards. Real progress is untouched. */
@@ -139,7 +141,7 @@
       var imported = applyLibraryImport(cards, tReal);
       if (!cards || !cards.length || imported.changed) {
         cards = imported.cards;
-        Store.saveCards(cards, false);
+        quietly(function () { Store.saveCards(cards, false); });
       }
       log = Store.loadLog(false);
     }
@@ -1411,6 +1413,58 @@
     }).catch(function (e) { msgEl.textContent = 'Export failed: ' + (e && e.message || e); });
   }
 
+
+  // ---------- Sync & backup (Settings) ----------
+  var cloudOff = null;
+  function agoText(ms) {
+    if (!ms) return 'not yet';
+    var s = Math.round((Date.now() - ms) / 1000);
+    if (s < 45) return 'just now';
+    if (s < 3600) return Math.round(s / 60) + ' min ago';
+    if (s < 86400) return Math.round(s / 3600) + ' h ago';
+    return Math.round(s / 86400) + ' d ago';
+  }
+  function renderCloud(box) {
+    var C = window.Cloud, s = C && C.state();
+    var prevEmail = box.querySelector('#cloud-email'), prevCode = box.querySelector('#cloud-code');
+    var keepEmail = prevEmail ? prevEmail.value : '', keepCode = prevCode ? prevCode.value : '';
+    clear(box);
+    if (!C || !s.available) {
+      box.appendChild(h('p', { class: 'dim small' }, 'Sync is not available here. Everything still works on this device.'));
+      return;
+    }
+    var msg = h('p', { class: 'cloud-msg' + (s.error ? ' err' : ' dim small'), id: 'cloud-msg', role: 'status', 'aria-live': 'polite' }, s.error || s.msg || '');
+    if (s.status === 'signedIn') {
+      box.appendChild(h('p', { class: 'cloud-who' }, 'Signed in as ', h('b', { id: 'cloud-email-shown' }, s.email || '')));
+      var parts = [];
+      parts.push(s.offlineSession ? 'Waiting to reconnect' : s.syncing ? 'Syncing…' : 'Last synced ' + agoText(s.lastSync));
+      parts.push(s.waiting ? s.waiting + ' attempt' + (s.waiting === 1 ? '' : 's') + ' waiting to upload' : 'all attempts uploaded');
+      box.appendChild(h('p', { class: 'dim small', id: 'cloud-status' }, parts.join(' · ')));
+      box.appendChild(h('p', { class: 'dim small' }, 'Attempts and their recordings upload automatically, your card progress follows you between devices, and the verse list comes from your Supabase table.'));
+      box.appendChild(h('div', { class: 'actions row' },
+        h('button', { class: 'btn primary', id: 'cloud-sync', onclick: function () { C.syncNow(); } }, 'Sync now'),
+        h('button', { class: 'btn', id: 'cloud-signout', onclick: function () { if (confirm('Sign out on this device? Your verses and progress stay here.')) C.signOut(); } }, 'Sign out')));
+    } else if (s.status === 'codeSent' && s.pendingEmail) {
+      box.appendChild(h('p', { class: 'cloud-who' }, 'A code was sent to ', h('b', null, s.pendingEmail), '.'));
+      var code = h('input', { type: 'text', id: 'cloud-code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '10', pattern: '[0-9]*', placeholder: '123456', 'aria-label': '6-digit code', value: keepCode });
+      var go = function () { C.verifyCode(code.value); };
+      code.addEventListener('keydown', function (e) { if (e.key === 'Enter') go(); });
+      box.appendChild(h('label', { class: 'srow' }, h('span', null, 'Code'), code, h('small', null, 'Type the code here. Do not tap a link in the email: it opens your browser, not this app.')));
+      box.appendChild(h('div', { class: 'actions row' },
+        h('button', { class: 'btn primary', id: 'cloud-verify', disabled: s.busy, onclick: go }, s.busy ? 'Checking…' : 'Sign in'),
+        h('button', { class: 'btn', id: 'cloud-resend', disabled: s.busy, onclick: function () { C.sendCode(s.pendingEmail); } }, 'Send a new code'),
+        h('button', { class: 'btn', id: 'cloud-cancel', onclick: function () { C.cancelCode(); } }, 'Use a different email')));
+    } else {
+      box.appendChild(h('p', { class: 'dim small' }, 'Optional. Sign in to back up every attempt and recording, keep your progress in step across your phone and Mac, and load your verses from your Supabase table. Without signing in, everything works on this device exactly as before.'));
+      var em = h('input', { type: 'email', id: 'cloud-email', inputmode: 'email', autocomplete: 'email', autocapitalize: 'none', spellcheck: 'false', placeholder: 'you@example.com', 'aria-label': 'Email address', value: keepEmail });
+      var send = function () { C.sendCode(em.value); };
+      em.addEventListener('keydown', function (e) { if (e.key === 'Enter') send(); });
+      box.appendChild(h('label', { class: 'srow' }, h('span', null, 'Email'), em));
+      box.appendChild(h('div', { class: 'actions row' }, h('button', { class: 'btn primary', id: 'cloud-send', disabled: s.busy, onclick: send }, s.busy ? 'Sending…' : 'Email me a code')));
+    }
+    box.appendChild(msg);
+  }
+
   function renderSettings() {
     clear(view);
     view.appendChild(h('h2', { class: 'page-title' }, 'Settings'));
@@ -1484,13 +1538,13 @@
         if (isDemo()) { toast('Exit demo first to update your real verses.'); return; }
         if (!confirm('Re-run the library import? Missing verses will be added and placeholder Philippians seeds removed. Progress on verses already in the app is kept.')) return;
         var imported = applyLibraryImport(cards, today());
-        cards = imported.cards; saveCards(); study.cardId = null;
+        cards = imported.cards; quietly(saveCards); study.cardId = null;
         toast(imported.changed ? ('Library updated: ' + imported.added + ' added, ' + imported.removed + ' placeholders removed.') : 'Library already up to date.');
         renderSettings();
       } }, 'Re-run library import')));
 
     group('Debug log');
-    cur.appendChild(h('p', { class: 'dim small' }, 'Every recite attempt is saved on this phone with what was heard, how it was graded and why, so the grading can be checked later. Nothing is sent anywhere until you export.'));
+    cur.appendChild(h('p', { class: 'dim small' }, 'Every recite attempt is saved on this phone with what was heard, how it was graded and why, so the grading can be checked later. Nothing leaves this phone unless you export it or sign in to sync (below).'));
     cur.appendChild(row('Save audio clips for debugging', chk('saveClips', function (on) { if (on) { clipState.off = false; clipState.reason = ''; } renderSettings(); }), 'A short clip of each spoken attempt, kept for the newest 14 days or 300 clips.'));
     if (settings.saveClips !== false && clipState.off && settings.engine !== 'whisper') {
       cur.appendChild(h('p', { class: 'dim small', id: 'clipoff' }, 'Audio clips are paused for now because recording seemed to interfere with listening (' + clipState.reason + '). Attempts are still logged. Turn the switch off and on to try again.'));
@@ -1508,6 +1562,13 @@
     cur.appendChild(dmsg); cur.appendChild(dready);
     refreshDebugStats(dstat);
     DebugLog.prune();
+
+    group('Sync & backup');
+    var cloudBox = h('div', { id: 'cloudbox' });
+    cur.appendChild(cloudBox);
+    renderCloud(cloudBox);
+    if (cloudOff) cloudOff();
+    cloudOff = window.Cloud ? window.Cloud.onChange(function () { if (!document.body.contains(cloudBox)) { if (cloudOff) cloudOff(); cloudOff = null; return; } renderCloud(cloudBox); }) : null;
 
     group('Data');
     cur.appendChild(h('div', { class: 'actions row' }, h('button', { class: 'btn danger', onclick: function () {
@@ -1592,6 +1653,12 @@
   };
   DebugLog.prune();
   setTab();
+  if (window.Cloud) window.Cloud.attach({
+    today: today,
+    getCards: function () { return isDemo() ? null : cards; },
+    setCards: function (next) { if (isDemo()) return; cards = next; Store.saveCards(cards, false); },
+    changed: function () { if (tab !== 'settings' && study.mode === 'idle' && !study.result) setTab(); }
+  });
   // Warm the grading model shortly after launch so the first Review attempt does not wait on a download.
   if (!window.__smNoPreload) setTimeout(function () { try { preloadGradingModel(false); } catch (e) {} }, 4000);
 })();

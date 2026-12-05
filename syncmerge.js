@@ -135,10 +135,10 @@
    * cards: local deck. meta: from track(). rows: [{card_id, state, updated_at}] from the server. renames: {oldId:{id}}.
    * Returns {cards, meta, push:[{card_id,state,updated_at}], pulled, pushed, removed, changed}.
    * Rules: the newer side wins per card (ties go to the server copy so every device converges); a card only one side has is copied over,
-   * except a never-touched library card (t=0) which is not worth a row; remote tombstones remove the card.
+   * except a never-touched library card (t=0), which is only uploaded when opts.full is set (stamped at the epoch); remote tombstones remove the card.
    */
-  function mergeCards(cards, meta, rows, renames) {
-    renames = renames || {};
+  function mergeCards(cards, meta, rows, renames, opts) {
+    renames = renames || {}; opts = opts || {};
     var out = [], push = [], pulled = 0, removed = 0, m = { init: true, cards: Object.assign({}, meta && meta.cards) };
     var remote = {}, localById = {}, refSeen = {};
     (rows || []).forEach(function (r) {
@@ -156,6 +156,9 @@
       if (L && !R) {
         out.push(L);
         if (lt > 0) push.push({ card_id: id, state: L, updated_at: new Date(lt).toISOString() });
+        // full: also upload never-practised cards the server does not have yet, stamped at the epoch so any real progress
+        // on another device (or already on the server) always wins
+        else if (opts.full) push.push({ card_id: id, state: L, updated_at: new Date(0).toISOString() });
       } else if (!L && R) {
         if (lDel && lt > rt) { push.push({ card_id: id, state: { _deleted: true }, updated_at: new Date(lt).toISOString() }); return; }
         if (rDel) { m.cards[id] = { del: true, t: rt }; return; }

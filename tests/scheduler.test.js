@@ -172,7 +172,7 @@ test('migrateLibrary removes matching placeholders, adds library verses, stays i
   assert.equal(first.cards.length, 195);
   assert.ok(first.cards.every(c => c.phase === 'review'));
   assert.ok(first.cards.every(c => S.describe(c, T0).stage === 'lifetime'));
-  const offsets = first.cards.map(c => S.daysBetween(T0, c.due));
+  const offsets = first.cards.map(c => S.daysBetween(S.LIBRARY_ANCHOR, c.due));   // staggered from the fixed library anchor (sm-v25)
   assert.ok(Math.min(...offsets) >= 0 && Math.max(...offsets) <= 119);
   assert.ok(new Set(offsets).size >= 50, 'dues should be spread across the 120-day window');
   const due = first.cards.filter(c => S.isDue(c, T0));
@@ -218,6 +218,7 @@ test('migrateLibrary rewrites the Psalm 46:5 typo in place and leaves Psalm 49:6
   old.reviewStart = '2013-07-09';
   const neighbor = S.makeLibraryCard(six, T0);
   neighbor.due = '2026-12-20';
+  neighbor.lastAttempt = '2026-12-02';   // practised, so its own due date is kept
   const first = S.migrateLibrary([old, neighbor], lib, [], T0);
   assert.equal(first.renamed, 1);
   assert.equal(first.added, 193); // the rest of the 195, minus the two already present
@@ -324,3 +325,32 @@ test('nextEndless: starts at the least-recent, walks the ring, wraps, skips miss
   assert.equal(JSON.stringify(cards.map(x => ({ id: x.id, due: x.due, lastAttempt: x.lastAttempt }))), snap);
 });
 
+
+
+test('sm-v25: library schedule is the same whichever day a device imports it; never-practised cards line up, practised ones are kept', () => {
+  global.window = {};
+  delete require.cache[require.resolve('../library-verses.js')];
+  require('../library-verses.js');
+  const lib = global.window.LIBRARY_VERSES;
+  const mac = S.migrateLibrary([], lib, [], '2026-12-04').cards;
+  const phone = S.migrateLibrary([], lib, [], '2026-12-05').cards;
+  const later = S.migrateLibrary([], lib, [], '2027-02-01').cards;
+  assert.deepEqual(phone.map(c => c.due), mac.map(c => c.due));
+  assert.deepEqual(later.map(c => c.due), mac.map(c => c.due));
+  // a device that imported with the old per-day stagger: untouched cards are moved onto the shared schedule, quietly
+  const shifted = mac.map(c => Object.assign({}, c, { due: S.addDays(c.due, 1) }));
+  shifted[0].lastAttempt = '2026-12-04'; shifted[0].due = '2027-04-03';   // practised card: left alone
+  const fixed = S.migrateLibrary(shifted, lib, [], '2026-12-05');
+  assert.equal(fixed.rescheduled, 194);
+  assert.equal(fixed.added, 0);
+  assert.equal(fixed.cards[0].due, '2027-04-03');
+  assert.deepEqual(fixed.cards.slice(1).map(c => c.due), mac.slice(1).map(c => c.due));
+  assert.equal(S.migrateLibrary(fixed.cards, lib, [], '2026-12-06').changed, false);
+  // a card in the block phase (e.g. relearning after two misses) is never rescheduled
+  const blk = mac.map(c => Object.assign({}, c));
+  blk[1] = Object.assign({}, blk[1], { phase: 'block', blockDay: 1, due: '2026-12-05' });
+  assert.equal(S.migrateLibrary(blk, lib, [], '2026-12-05').cards[1].due, '2026-12-05');
+  // a verse memorized after the anchor staggers from its memorized date
+  const newer = S.makeLibraryCard({ id: 'lib-x', ref: 'X 1:1', text: 'x', translation: 'ESV', memorized: '2027-03-01' }, '2027-03-05');
+  assert.ok(newer.due >= '2027-03-01');
+});

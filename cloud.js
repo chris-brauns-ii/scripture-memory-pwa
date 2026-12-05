@@ -275,13 +275,13 @@
     deckChanged = true;
     return true;
   }
-  async function syncCards(uid) {
+  async function syncCards(uid, full) {
     var cards = hooks && hooks.getCards && hooks.getCards();
     if (!cards) return;                           // demo deck: never synced
     var r = await sb.from('card_state').select('card_id,state,updated_at');
     if (r.error) throw r.error;
     var meta = SM.track(loadMeta(), cards, Date.now(), false);
-    var res = SM.mergeCards(cards, meta, r.data || [], window.Scheduler.LIBRARY_RENAMES);
+    var res = SM.mergeCards(cards, meta, r.data || [], window.Scheduler.LIBRARY_RENAMES, { full: !!full });
     saveMeta(res.meta);
     if (res.changed) {
       var next = res.cards;
@@ -338,7 +338,7 @@
       var uid = s.user.id, errs = [];
       async function step(name, fn) { try { await fn(); } catch (e) { errs.push(name + ': ' + errText(e)); } }
       if (opts.verses) await step('verses', function () { return syncVerses(!!opts.force); });
-      if (opts.cards) await step('progress', function () { return syncCards(uid); });
+      if (opts.cards) await step('progress', function () { return syncCards(uid, !!opts.force); });
       if (opts.attempts) await step('attempts', function () { return syncAttempts(uid); });
       var ok = !errs.length;
       setState({ syncing: false, lastSync: ok ? Date.now() : st.lastSync, error: ok ? null : errs.join(' · ') });

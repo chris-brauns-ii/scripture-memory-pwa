@@ -274,3 +274,19 @@ test('typesToTry: URL type first, then email, then the other default-template ty
   assert.ok(M.typesToTry('').includes('email') && M.typesToTry('')[0] === 'email' || M.typesToTry('')[0] === 'magiclink');
   assert.ok(M.typesToTry('email').includes('magiclink') && M.typesToTry('email').includes('signup'));
 });
+
+
+test('sm-v25 full upload: never-practised cards the server lacks are uploaded at the epoch; newer server rows are never overwritten', () => {
+  const S2 = require('../scheduler.js');
+  const a = S2.makeLibraryCard({ id: 'lib-a', ref: 'A 1:1', text: 'a', translation: 'ESV', memorized: '2013-01-01' }, '2026-12-04');
+  const b = S2.makeLibraryCard({ id: 'lib-b', ref: 'B 1:1', text: 'b', translation: 'ESV', memorized: '2013-01-01' }, '2026-12-04');
+  const meta = M.track({}, [a, b], Date.parse('2026-12-05T12:00:00Z'), false);
+  assert.equal(M.mergeCards([a, b], meta, [], {}).push.length, 0, 'normal sync: untouched cards are not uploaded');
+  const serverB = Object.assign({}, b, { phase: 'block', blockDay: 1 });
+  const r = M.mergeCards([a, b], meta, [{ card_id: 'lib-b', state: serverB, updated_at: '2026-12-05T15:06:13Z' }], {}, { full: true });
+  assert.deepEqual(r.push.map(p => [p.card_id, p.updated_at]), [['lib-a', '1970-01-01T00:00:00.000Z']]);
+  assert.equal(r.cards.find(c => c.id === 'lib-b').phase, 'block', 'the newer server row wins');
+  // another device that later uploads real progress beats the epoch row
+  const ra = M.mergeCards([a], M.track({}, [a], 0, false), [{ card_id: 'lib-a', state: Object.assign({}, a, { due: '2099-01-01' }), updated_at: '1970-01-01T00:00:00.000Z' }], {}, { full: true });
+  assert.equal(ra.push.length, 0);
+});

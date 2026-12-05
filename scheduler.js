@@ -235,6 +235,10 @@
 
   var LIBRARY_IMPORT_VERSION = 1;
   var LIBRARY_REVIEW_PERIOD = 120; // lifetime interval: stagger imports across this many days
+  // sm-v25: library due dates are staggered from a fixed date (the day the library was first imported on Chris's devices), not from
+  // whatever day a device happens to import it, so every device builds the same schedule for cards it has never practised.
+  // A verse memorized after this date staggers from its memorized date instead.
+  var LIBRARY_ANCHOR = '2026-12-04';
   var REF_ABBR = [
     ['1 John', '1 John'], ['2 Corinthians', '2 Corinthians'], ['1 Corinthians', '1 Corinthians'],
     ['2 Timothy', '2 Timothy'], ['1 Timothy', '1 Timothy'], ['2 Samuel', '2 Samuel'],
@@ -291,13 +295,18 @@
     }
     return false;
   }
+  var VERSE_KEYS = { ref: 1, text: 1, translation: 1, cardNumber: 1, notes: 1, due: 1 };
+  /** progress fields only (no verse text, no due date), in a fixed order, for 'never practised' comparisons */
+  function untouchedKey(c) {
+    return JSON.stringify(Object.keys(c).filter(function (k) { return !VERSE_KEYS[k] && c[k] !== undefined; }).sort().map(function (k) { return [k, c[k]]; }));
+  }
   function makeLibraryCard(o, todayStr) {
     var id = libraryId(o);
     var mem = parseMemorized(o.memorized) || todayStr;
     var c = makeCard({ id: id, ref: o.ref, text: o.text, translation: o.translation }, mem);
     c.phase = 'review';
     c.reviewStart = mem;
-    c.due = staggerDue(id, todayStr, LIBRARY_REVIEW_PERIOD);
+    c.due = staggerDue(id, mem > LIBRARY_ANCHOR ? mem : LIBRARY_ANCHOR, LIBRARY_REVIEW_PERIOD);
     c.blockDay = 5;
     c.blockReps = 0;
     c.blockDate = mem;
@@ -321,7 +330,7 @@
     'lib-psalm-46-5': { id: 'lib-psalm-49-5', ref: 'Psalm 49:5' }
   };
   function migrateLibrary(cards, library, seedVerses, todayStr) {
-    var next = [], i, c, v, id, key, have = {}, added = 0, removed = 0, renamed = 0, changed = false, fix, libById = {};
+    var next = [], i, c, v, id, key, have = {}, added = 0, removed = 0, renamed = 0, rescheduled = 0, changed = false, fix, libById = {};
     cards = cards || [];
     library = library || [];
     for (i = 0; i < library.length; i++) libById[libraryId(library[i])] = library[i];
@@ -335,6 +344,12 @@
         if (libById[fix.id].cardNumber != null && libById[fix.id].cardNumber !== '') c.cardNumber = String(libById[fix.id].cardNumber);
         renamed++;
         changed = true;
+      }
+      // A library card that was never practised (identical to a fresh import apart from its due date) gets the canonical due date,
+      // so a device that imported on another day lines up with the others. Practised cards are never touched.
+      if (c && c.id && libById[c.id] && !c.lastAttempt && c.phase === 'review') {
+        var fresh = makeLibraryCard(libById[c.id], todayStr);
+        if (c.due !== fresh.due && untouchedKey(c) === untouchedKey(fresh)) { c = Object.assign({}, c, { due: fresh.due }); rescheduled++; changed = true; }
       }
       next.push(c);
       have[normRef(c.ref)] = true;
@@ -351,7 +366,7 @@
       added++;
       changed = true;
     }
-    return { cards: next, changed: changed, added: added, removed: removed, renamed: renamed };
+    return { cards: next, changed: changed, added: added, removed: removed, renamed: renamed, rescheduled: rescheduled };
   }
 
 
@@ -423,7 +438,7 @@
     blockTarget: blockTarget, blockTotal: blockTotal, recordBlockRep: recordBlockRep, recordReview: recordReview,
     recordCorrection: recordCorrection, toBlock: toBlock, inRecovery: inRecovery,
     describe: describe, demoSpread: demoSpread, verseNum: verseNum,
-    normRef: normRef, libraryId: libraryId, parseMemorized: parseMemorized, staggerDue: staggerDue,
+    normRef: normRef, libraryId: libraryId, parseMemorized: parseMemorized, staggerDue: staggerDue, LIBRARY_ANCHOR: LIBRARY_ANCHOR, makeLibraryCard: makeLibraryCard,
     isPlaceholderSeed: isPlaceholderSeed, makeLibraryCard: makeLibraryCard, migrateLibrary: migrateLibrary, LIBRARY_RENAMES: LIBRARY_RENAMES,
     isLongTermReview: isLongTermReview, pickEndless: pickEndless, endlessPool: endlessPool, nextEndless: nextEndless
   };

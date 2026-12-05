@@ -35,7 +35,7 @@ If Chrome isn't found, the Browser e2e card says so and the other suites still w
 | **Grading replay** | replays recorded attempts through the repo's own `grading.js` | no audio, no network, no secrets; see below |
 
 UI: left rail with the suites, top bar with branch / commit / app version / Node version, summary strip (pass / fail / skipped / known gaps / flaky / duration), sortable and searchable per-test table, collapsible live log with ANSI colors (press `L`), run history, **Run all**, **Run suite**, **Re-run failed** (unit + replay re-run just the failed tests; e2e re-runs the whole suite because it can't run one check alone), **Stop**.
-Keys: `/` search, `L` log.
+Keys: `/` search, `L` log. A sun/moon button in the top bar switches light and dark; it follows the OS setting until you pick one, then remembers the choice in `localStorage`.
 
 A test that both passed and failed within the last 10 runs of its suite gets a `⚡flaky` marker.
 

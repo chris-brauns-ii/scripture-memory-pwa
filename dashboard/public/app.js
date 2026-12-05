@@ -23,8 +23,22 @@ const ICONS = {
   bolt: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>', trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
   alert: '<path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3z"/><path d="M12 9v4M12 17h.01"/>',
   term: '<polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/>', db: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>',
+  moon: '<path d="M21 14.5A8.5 8.5 0 1 1 9.5 3 7 7 0 0 0 21 14.5z"/>',
 };
 const icon = (n, cls) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'i ' + (cls || '')); s.innerHTML = ICONS[n] || ''; return s; };
+
+const THEME_KEY = 'sm-dash-theme';
+const osTheme = () => matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+const themePref = () => { try { const t = localStorage.getItem(THEME_KEY); return t === 'light' || t === 'dark' ? t : null; } catch (e) { return null; } };
+const theme = () => themePref() || osTheme() || (document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark');
+function applyTheme(t) {
+  document.documentElement.setAttribute('data-theme', t);
+  if (typeof L !== 'undefined' && L.plain && L.plain.length) { L.st = ansiNew(); L.lines = L.plain.map(p => ansiHtml(p, L.st)); renderLog(); }
+  if ($('#top')) renderTop();
+}
+function toggleTheme() { const next = theme() === 'dark' ? 'light' : 'dark'; try { localStorage.setItem(THEME_KEY, next); } catch (e) {} applyTheme(next); }
+try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (!themePref()) applyTheme(osTheme()); }); } catch (e) {}
 
 // ---------- formatting ----------
 const fmtMs = ms => ms == null ? '—' : ms < 1 ? ms.toFixed(2) + 'ms' : ms < 100 ? ms.toFixed(1).replace(/\.0$/, '') + 'ms' : ms < 1000 ? Math.round(ms) + 'ms' : ms < 60000 ? (ms / 1000).toFixed(ms < 10000 ? 2 : 1) + 's' : Math.floor(ms / 60000) + 'm ' + String(Math.round(ms % 60000 / 1000)).padStart(2, '0') + 's';
@@ -82,11 +96,22 @@ function confirmCloud(onOk) {
 }
 
 // ---------- ANSI ----------
-const FG = ['#6b6b6b', '#ff6b6b', '#3ecf8e', '#f5c542', '#6ba7ff', '#c58af9', '#4dd0e1', '#d4d4d4'], BR = ['#8a8a8a', '#ff8e8e', '#74e8b4', '#ffd866', '#8bbdff', '#d9a9ff', '#80e5f0', '#ffffff'];
+const ANSI = {
+  dark: { fg: ['#6b6b6b', '#ff6b6b', '#3ecf8e', '#f5c542', '#6ba7ff', '#c58af9', '#4dd0e1', '#d4d4d4'], br: ['#8a8a8a', '#ff8e8e', '#74e8b4', '#ffd866', '#8bbdff', '#d9a9ff', '#80e5f0', '#ffffff'] },
+  light: { fg: ['#4b5563', '#dc2626', '#0d7a4d', '#a16207', '#1d4ed8', '#6d28d9', '#0e7490', '#1c1c1c'], br: ['#374151', '#b91c1c', '#047857', '#854d0e', '#1e40af', '#5b21b6', '#155e75', '#111111'] },
+};
+const ansiPal = () => ANSI[theme()] || ANSI.dark;
 const ansiNew = () => ({ fg: null, bg: null, b: 0, d: 0, i: 0, u: 0 });
-function color256(n) { if (n < 8) return FG[n]; if (n < 16) return BR[n - 8]; if (n >= 232) { const v = 8 + (n - 232) * 10; return `rgb(${v},${v},${v})`; } n -= 16; const f = x => x ? 55 + x * 40 : 0; return `rgb(${f(Math.floor(n / 36))},${f(Math.floor(n / 6) % 6)},${f(n % 6)})`; }
+function color256(n) {
+  const pal = ansiPal();
+  if (n < 8) return pal.fg[n]; if (n < 16) return pal.br[n - 8];
+  if (n >= 232) { let v = 8 + (n - 232) * 10; if (theme() === 'light') v = 255 - v; return `rgb(${v},${v},${v})`; }
+  n -= 16; const f = x => x ? 55 + x * 40 : 0; let r = f(Math.floor(n / 36)), g = f(Math.floor(n / 6) % 6), b = f(n % 6);
+  if (theme() === 'light') { const darken = c => Math.round(c * 0.72); r = darken(r); g = darken(g); b = darken(b); }
+  return `rgb(${r},${g},${b})`;
+}
 function ansiHtml(line, st) {
-  if (!/\x1b/.test(line)) { const k = /^(PASS|FAIL)(\s)/.exec(line); if (k) return `<span style="color:${k[1] === 'PASS' ? '#3ecf8e' : '#ff6b6b'};font-weight:600">${k[1]}</span>` + esc(line.slice(4)); }
+  if (!/\x1b/.test(line)) { const k = /^(PASS|FAIL)(\s)/.exec(line); if (k) return `<span style="color:${k[1] === 'PASS' ? ansiPal().fg[2] : ansiPal().fg[1]};font-weight:600">${k[1]}</span>` + esc(line.slice(4)); }
   let out = '', last = 0; const re = /\x1b\[([0-9;]*)m/g; let m;
   const seg = t => { if (!t) return; const css = []; if (st.fg) css.push('color:' + st.fg); if (st.bg) css.push('background:' + st.bg); if (st.b) css.push('font-weight:700'); if (st.d) css.push('opacity:.6'); if (st.i) css.push('font-style:italic'); if (st.u) css.push('text-decoration:underline'); out += css.length ? `<span style="${css.join(';')}">${esc(t)}</span>` : esc(t); };
   line = line.replace(/\x1b\[[0-9;?]*[A-LN-Za-ln-z]/g, '').replace(/\r/g, '');
@@ -95,7 +120,7 @@ function ansiHtml(line, st) {
     const p = m[1] === '' ? [0] : m[1].split(';').map(Number);
     for (let i = 0; i < p.length; i++) { const c = p[i];
       if (c === 0) Object.assign(st, ansiNew()); else if (c === 1) st.b = 1; else if (c === 2) st.d = 1; else if (c === 3) st.i = 1; else if (c === 4) st.u = 1; else if (c === 22) { st.b = 0; st.d = 0; } else if (c === 23) st.i = 0; else if (c === 24) st.u = 0;
-      else if (c >= 30 && c <= 37) st.fg = FG[c - 30]; else if (c === 39) st.fg = null; else if (c >= 90 && c <= 97) st.fg = BR[c - 90]; else if (c >= 40 && c <= 47) st.bg = FG[c - 40] + '55'; else if (c === 49) st.bg = null;
+      else if (c >= 30 && c <= 37) st.fg = ansiPal().fg[c - 30]; else if (c === 39) st.fg = null; else if (c >= 90 && c <= 97) st.fg = ansiPal().br[c - 90]; else if (c >= 40 && c <= 47) st.bg = ansiPal().fg[c - 40] + '33'; else if (c === 49) st.bg = null;
       else if (c === 38 || c === 48) { let col = null; if (p[i + 1] === 5) { col = color256(p[i + 2]); i += 2; } else if (p[i + 1] === 2) { col = `rgb(${p[i + 2]},${p[i + 3]},${p[i + 4]})`; i += 4; } if (c === 38) st.fg = col; else st.bg = col; } }
   }
   seg(line.slice(last)); return out;
@@ -164,6 +189,7 @@ function renderTop() {
     cur ? h('button', { class: 'btn', disabled: busy() && false, onclick: () => runSuite(cur) }, icon('play'), 'Run ' + suite(cur).short) : null,
     (() => { const rid = route.name === 'run' ? route.id : (lastRun(cur) || {}).id; const r = S.runs.find(x => x.id === rid); return h('button', { class: 'btn', disabled: !r || !r.counts || !r.counts.fail || r.status === 'running', onclick: () => rerunFailed(rid), title: 'Re-run the failed tests of ' + (rid ? 'this run' : 'a run') }, icon('refresh'), 'Re-run failed'); })(),
     h('button', { class: 'btn danger', disabled: !busy(), onclick: stopAll }, icon('stop'), 'Stop'),
+    h('button', { class: 'btn ghost icon', title: theme() === 'dark' ? 'Switch to light mode' : 'Switch to dark mode', 'aria-label': theme() === 'dark' ? 'Switch to light mode' : 'Switch to dark mode', onclick: toggleTheme }, icon(theme() === 'dark' ? 'sun' : 'moon')),
     h('button', { class: 'btn primary', onclick: runAll, title: 'unit + browser e2e + grading replay (cloud stays off)' }, icon('play'), 'Run all')].filter(Boolean));
 }
 function renderRail() {
@@ -193,7 +219,7 @@ function strip(meta, tests) {
 }
 function stackBar(meta) {
   const c = meta.counts; const bar = h('div', { class: 'stack' }); if (meta.status === 'running') { bar.append(h('i', { class: 'indet' })); return bar; }
-  const t = c.total || 1; for (const [k, col] of [['pass', 'var(--green)'], ['xpass', 'var(--blue)'], ['xfail', 'var(--amber)'], ['skip', '#555'], ['fail', 'var(--red)']]) if (c[k]) bar.append(h('i', { style: { width: (100 * c[k] / t) + '%', background: col } })); return bar;
+  const t = c.total || 1; for (const [k, col] of [['pass', 'var(--green)'], ['xpass', 'var(--blue)'], ['xfail', 'var(--amber)'], ['skip', 'var(--faint)'], ['fail', 'var(--red)']]) if (c[k]) bar.append(h('i', { style: { width: (100 * c[k] / t) + '%', background: col } })); return bar;
 }
 function runsTable(runs, opts = {}) {
   if (!runs.length) return h('div', { class: 'empty' }, 'No runs yet. Hit ', h('b', null, 'Run all'), ' or run a single suite.');
@@ -307,7 +333,7 @@ function mountRun(root, id, embedded) {
   function testRows(list, maxMs) {
     const rows = []; let lastG = null;
     for (const t of list) {
-      if (U.group === 'group' && t.group !== lastG) { lastG = t.group; rows.push(h('tr', null, h('td', { colspan: 7, style: { background: '#202020', color: 'var(--text2)', height: '24px', fontFamily: 'var(--sans)', fontWeight: 500, textTransform: 'none' } }, h('span', { style: { color: 'var(--faint)' } }, '▸ '), t.group || '—', ' ', h('span', { style: { color: 'var(--faint)' } }, '(' + list.filter(x => x.group === t.group).length + ')')))); }
+      if (U.group === 'group' && t.group !== lastG) { lastG = t.group; rows.push(h('tr', null, h('td', { colspan: 7, style: { background: 'var(--row-open)', color: 'var(--text2)', height: '24px', fontFamily: 'var(--sans)', fontWeight: 500, textTransform: 'none' } }, h('span', { style: { color: 'var(--faint)' } }, '▸ '), t.group || '—', ' ', h('span', { style: { color: 'var(--faint)' } }, '(' + list.filter(x => x.group === t.group).length + ')')))); }
       const open = U.expanded.has(V.id + '|' + t.id), hasDetail = t.error || t.detail || t.file;
       rows.push(h('tr', { class: 'row' + (open ? ' open' : ''), onclick: () => { const k = V.id + '|' + t.id; U.expanded.has(k) ? U.expanded.delete(k) : U.expanded.add(k); draw(); } },
         h('td', { class: 'chev' }, icon(open ? 'down' : 'right', 'sm')), h('td', { class: 'st' }, pill(t.status)), h('td', { class: 'idx' }, t._i),

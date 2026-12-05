@@ -1195,13 +1195,21 @@ body.in-session #view { padding: 0; }
 
 .srow textarea { min-width: 0; width: 100%; grid-column: 1 / -1; min-height: 4.5em; resize: vertical; }
 
+/* sm-v22: sign-in is the first screen until a session exists */
+body.gated #tabs,
+body.gated .demo-flag { display: none !important; }
+.gate { max-width: 28rem; margin: 0 auto; padding: var(--space-xl) var(--space-md) var(--space-3xl); }
+.gate-title { margin: 0 0 var(--space-sm); }
+.gate-lead { color: var(--color-ink-2); margin: 0 0 var(--space-lg); line-height: 1.45; }
+.gate-form { margin-top: var(--space-sm); }
+
 </style>
 </head>
 <body data-sky="night" data-mood="idle">
 <div class="sky" aria-hidden="true"></div>
 <div id="demoflag" class="demo-flag" hidden title="Demo mode">Demo</div>
 <main id="view" aria-live="polite"></main>
-<nav id="tabs" aria-label="Main">
+<nav id="tabs" aria-label="Main" hidden>
   <button data-tab="study" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg><span>Today</span></button>
   <button data-tab="verses"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5C6.5 4.5 9.5 4.5 12 6c2.5-1.5 5.5-1.5 8-.5V19c-2.5-1-5.5-1-8 .5-2.5-1.5-5.5-1.5-8-.5z"/><path d="M12 6v13.5"/></svg><span>Verses</span></button>
   <button data-tab="log"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18l5-6 4 3 7-9"/><path d="M4 21h16"/></svg><span>Progress</span></button>
@@ -3590,24 +3598,89 @@ window.TRANSLATION_NOTES = {"2 Corinthians 5:14":{"NIV":["christs","compels","co
 </script>
 <script>
 /* store.js — localStorage persistence (falls back to memory if storage is blocked).
-   Real-mode cards/log and demo-mode cards/log are stored separately so testing never overwrites real progress. */
-(function (root) {
+   Real-mode cards/log and demo-mode cards/log are stored separately so testing never overwrites real progress.
+   After sm-v22, every user's data is stored under sm.u.<uid>.* . Un-keyed sm.cards / sm.log / … from earlier
+   versions are copied once, to the first account that signs in on this device. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(root);
+  else factory(root);
+})(typeof self !== 'undefined' ? self : this, function (root) {
   'use strict';
-  var K = {
-    cards: 'sm.cards', log: 'sm.log', settings: 'sm.settings',
-    demoCards: 'sm.demo.cards', demoLog: 'sm.demo.log',
-    endlessResume: 'sm.endless.resume', demoEndlessResume: 'sm.demo.endless.resume'
-  };
+
+  var LEGACY_FLAG = 'sm.legacy.migratedTo';
+  var LEGACY_ITEMS = [
+    { old: 'sm.cards', name: 'cards' },
+    { old: 'sm.log', name: 'log' },
+    { old: 'sm.settings', name: 'settings' },
+    { old: 'sm.endless.resume', name: 'endless.resume' },
+    { old: 'sm.demo.cards', name: 'demo.cards' },
+    { old: 'sm.demo.log', name: 'demo.log' },
+    { old: 'sm.demo.endless.resume', name: 'demo.endless.resume' },
+    { old: 'sm.debug.fallback', name: 'debug.fallback' },
+    { old: 'sm.cloud.meta', name: 'cloud.meta' },
+    { old: 'sm.cloud.sync', name: 'cloud.sync' }
+  ];
+
+  var currentUid = null;
   var mem = {};
-  function get(k, dflt) {
-    try { var s = localStorage.getItem(k); return s ? JSON.parse(s) : dflt; }
-    catch (e) { return mem[k] != null ? mem[k] : dflt; }
+
+  function userKey(uid, name) { return 'sm.u.' + uid + '.' + name; }
+  function k(name) { return currentUid ? userKey(currentUid, name) : null; }
+
+  function rawGet(key) {
+    if (!key) return null;
+    try { if (typeof localStorage !== 'undefined') return localStorage.getItem(key); } catch (e) {}
+    return mem[key] != null ? mem[key] : null;
   }
-  function set(k, v) {
-    mem[k] = v;
-    try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; }
+  function rawSet(key, str) {
+    if (!key) return false;
+    mem[key] = str;
+    try { if (typeof localStorage !== 'undefined') { localStorage.setItem(key, str); return true; } } catch (e) {}
+    return true;
   }
-  function keys(demo) { return demo ? { cards: K.demoCards, log: K.demoLog, endlessResume: K.demoEndlessResume } : { cards: K.cards, log: K.log, endlessResume: K.endlessResume }; }
+  function rawDel(key) {
+    delete mem[key];
+    try { if (typeof localStorage !== 'undefined') localStorage.removeItem(key); } catch (e) {}
+  }
+  function get(key, dflt) {
+    try { var s = rawGet(key); return s ? JSON.parse(s) : dflt; }
+    catch (e) { return dflt; }
+  }
+  function set(key, v) {
+    if (!key) return false;
+    return rawSet(key, JSON.stringify(v));
+  }
+
+  function hasLegacyValue(storageGet) {
+    return LEGACY_ITEMS.some(function (it) {
+      var s = storageGet(it.old);
+      return s != null && s !== '';
+    });
+  }
+
+  /**
+   * Copy un-keyed sm-v21 data to sm.u.<uid>.* once, for the first account that signs in on this device.
+   * storage is an optional { getItem, setItem } (used by unit tests). Does not delete the originals;
+   * later sign-ins see the flag and are left alone. Returns { adopted, owner, copied: [name] }.
+   */
+  function adoptLegacy(uid, storage) {
+    if (!uid) return { adopted: false, owner: null, copied: [] };
+    var getItem = storage && storage.getItem ? function (k) { return storage.getItem(k); } : rawGet;
+    var setItem = storage && storage.setItem ? function (k, v) { storage.setItem(k, v); } : rawSet;
+    var existing = getItem(LEGACY_FLAG);
+    if (existing) return { adopted: false, owner: existing, copied: [] };
+    var copied = [];
+    LEGACY_ITEMS.forEach(function (it) {
+      var s = getItem(it.old);
+      if (s == null || s === '') return;
+      var dest = userKey(uid, it.name);
+      if (getItem(dest) == null || getItem(dest) === '') setItem(dest, s);
+      copied.push(it.name);
+    });
+    setItem(LEGACY_FLAG, uid);
+    return { adopted: true, owner: uid, copied: copied };
+  }
+
   var DEFAULTS = {
     simMin: 0.6, lenMin: 0.75, lenMax: 1.25,       // block-phase loose grading
     silenceMs: 1500, lang: 'en-US',
@@ -3621,26 +3694,40 @@ window.TRANSLATION_NOTES = {"2 Corinthians 5:14":{"NIV":["christs","compels","co
     demoMode: false, sound: true,
     saveClips: true                                // debug log: keep a short audio clip of each spoken attempt
   };
-  root.Store = {
-    DEFAULTS: DEFAULTS,
-    loadCards: function (demo) { return get(keys(demo).cards, null); },
-    saveCards: function (c, demo) { var ok = set(keys(demo).cards, c); if (!demo && typeof root.Store.onCardsSaved === 'function') { try { root.Store.onCardsSaved(c); } catch (e) {} } return ok; },
-    loadLog: function (demo) { return get(keys(demo).log, []); },
-    saveLog: function (l, demo) { return set(keys(demo).log, l); },
-    loadEndlessResume: function (demo) { return get(keys(demo).endlessResume, null); },
-    saveEndlessResume: function (id, demo) { return set(keys(demo).endlessResume, id); },
-    loadSettings: function () { return Object.assign({}, DEFAULTS, get(K.settings, {})); },
-    saveSettings: function (s) { return set(K.settings, s); },
+
+  var Store = {
+    DEFAULTS: DEFAULTS, LEGACY_FLAG: LEGACY_FLAG, LEGACY_ITEMS: LEGACY_ITEMS,
+    userKey: userKey, adoptLegacy: adoptLegacy, hasLegacyValue: hasLegacyValue,
+    setUser: function (uid) { currentUid = uid || null; return currentUid; },
+    userId: function () { return currentUid; },
+    loadCards: function (demo) { var key = k(demo ? 'demo.cards' : 'cards'); return key ? get(key, null) : null; },
+    saveCards: function (c, demo) {
+      var key = k(demo ? 'demo.cards' : 'cards'); if (!key) return false;
+      var ok = set(key, c);
+      if (!demo && typeof Store.onCardsSaved === 'function') { try { Store.onCardsSaved(c); } catch (e) {} }
+      return ok;
+    },
+    loadLog: function (demo) { var key = k(demo ? 'demo.log' : 'log'); return key ? get(key, []) : []; },
+    saveLog: function (l, demo) { return set(k(demo ? 'demo.log' : 'log'), l); },
+    loadEndlessResume: function (demo) { var key = k(demo ? 'demo.endless.resume' : 'endless.resume'); return key ? get(key, null) : null; },
+    saveEndlessResume: function (id, demo) { return set(k(demo ? 'demo.endless.resume' : 'endless.resume'), id); },
+    loadSettings: function () { var key = k('settings'); return Object.assign({}, DEFAULTS, key ? get(key, {}) : {}); },
+    saveSettings: function (s) { return set(k('settings'), s); },
     clearAll: function () {
-      Object.keys(K).forEach(function (k) { try { localStorage.removeItem(K[k]); } catch (e) {} delete mem[K[k]]; });
-      try { localStorage.removeItem('sm.debug.fallback'); } catch (e) {}
-      ['sm.cloud.meta', 'sm.cloud.sync', 'sm.cloud.verses', 'sm.cloud.pending'].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} });
+      // Only this user's keys (and a leftover un-keyed debug fallback if we are mid-migration). Other users stay put.
+      if (currentUid) {
+        LEGACY_ITEMS.forEach(function (it) { rawDel(userKey(currentUid, it.name)); });
+      }
     },
     clearDemo: function () {
-      [K.demoCards, K.demoLog, K.demoEndlessResume].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} delete mem[k]; });
+      if (!currentUid) return;
+      ['demo.cards', 'demo.log', 'demo.endless.resume'].forEach(function (n) { rawDel(userKey(currentUid, n)); });
     }
   };
-})(typeof self !== 'undefined' ? self : this);
+
+  root.Store = Store;
+  return Store;
+});
 
 </script>
 <script>
@@ -3980,7 +4067,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 })(typeof self !== 'undefined' ? self : this, function (root) {
   'use strict';
 
-  var DB_NAME = 'sm-debug', DB_VERSION = 1;
+  var DB_NAME = 'sm-debug', DB_VERSION = 1, dbName = DB_NAME, fallbackKey = 'sm.debug.fallback';
   var LIMITS = { days: 14, maxClips: 300, maxRecords: 3000 };
   var DAY_MS = 86400000;
 
@@ -4126,13 +4213,13 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     catch (e) { return { id: record && record.id, ts: record && record.ts, tsMs: record && record.tsMs, notes: ['record could not be cloned: ' + e] }; }
   }
   function fallbackLoad() {
-    try { var s = lsGet(FALLBACK_KEY); return s ? JSON.parse(s) : []; } catch (e) { return []; }
+    try { var s = lsGet(fallbackKey); return s ? JSON.parse(s) : []; } catch (e) { return []; }
   }
   function fallbackSave(recs) {
     var plan = planPrune(recs.map(function (r) { return { id: r.id, ts: r.tsMs || Date.parse(r.ts) || 0, hasClip: false }; }), Date.now());
     var drop = {}; plan.deleteRecords.forEach(function (id) { drop[id] = true; });
     recs = recs.filter(function (r) { return !drop[r.id]; });
-    return lsSet(FALLBACK_KEY, JSON.stringify(recs));
+    return lsSet(fallbackKey, JSON.stringify(recs));
   }
   function fallbackPut(record) {
     record = strip(record);
@@ -4142,7 +4229,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     fallbackSave(recs);
     return record;
   }
-  function fallbackClear() { lsDel(FALLBACK_KEY); }
+  function fallbackClear() { lsDel(fallbackKey); }
   function mergeRecords(idb, fb) {
     var by = {}, out = [];
     (idb || []).concat(fb || []).forEach(function (r) {
@@ -4155,10 +4242,49 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     return out;
   }
 
+  function resetDb() { dbP = null; queue = Promise.resolve(); }
+  /** Point the debug log at this user's store. Call after Store.setUser / adoptLegacy. */
+  function useUser(uid) {
+    var nextDb = uid ? 'sm-debug-' + uid : DB_NAME;
+    var nextFb = uid ? 'sm.u.' + uid + '.debug.fallback' : FALLBACK_KEY;
+    if (nextDb === dbName && nextFb === fallbackKey) return;
+    dbName = nextDb; fallbackKey = nextFb; resetDb();
+  }
+  /** If this user was the first to sign in, copy the un-keyed sm-debug IndexedDB into their db (fallback is already copied by Store.adoptLegacy). */
+  function adoptLegacyIfNeeded(uid) {
+    if (!uid || !supported()) return Promise.resolve({ copied: 0 });
+    var owner = null;
+    try { owner = localStorage.getItem((root.Store && root.Store.LEGACY_FLAG) || 'sm.legacy.migratedTo'); } catch (e) {}
+    if (owner && owner !== uid) return Promise.resolve({ copied: 0, owner: owner });
+    return new Promise(function (res) {
+      var q = root.indexedDB.open(DB_NAME, DB_VERSION);
+      q.onerror = function () { res({ copied: 0 }); };
+      q.onsuccess = function () {
+        var old = q.result;
+        if (!old.objectStoreNames.contains('attempts')) { old.close(); res({ copied: 0 }); return; }
+        var recsP = req(old.transaction('attempts').objectStore('attempts').getAll());
+        var clipsP = old.objectStoreNames.contains('clips') ? req(old.transaction('clips').objectStore('clips').getAll()) : Promise.resolve([]);
+        Promise.all([recsP, clipsP]).then(function (pair) {
+          old.close();
+          var recs = pair[0] || [], clips = pair[1] || [];
+          if (!recs.length && !clips.length) { res({ copied: 0 }); return; }
+          useUser(uid);
+          return openDb().then(function (db) {
+            var tx = db.transaction(['attempts', 'clips'], 'readwrite');
+            var a = tx.objectStore('attempts'), c = tx.objectStore('clips');
+            recs.forEach(function (r) { a.put(r); });
+            clips.forEach(function (x) { c.put(x); });
+            return txDone(tx).then(function () { res({ copied: recs.length, clips: clips.length }); });
+          });
+        }).catch(function () { try { old.close(); } catch (e) {} res({ copied: 0 }); });
+      };
+    });
+  }
+
   function openDb() {
     if (dbP) return dbP;
     dbP = new Promise(function (res, rej) {
-      var q = root.indexedDB.open(DB_NAME, DB_VERSION);
+      var q = root.indexedDB.open(dbName, DB_VERSION);
       q.onupgradeneeded = function () {
         var db = q.result;
         if (!db.objectStoreNames.contains('attempts')) db.createObjectStore('attempts', { keyPath: 'id' }).createIndex('ts', 'tsMs');
@@ -4367,7 +4493,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 
   return {
     LIMITS: LIMITS, FALLBACK_KEY: FALLBACK_KEY, supported: supported, add: add, update: update, prune: prune, stats: stats, clear: clearAll, buildExport: buildExport,
-    lastError: lastError, listRecords: listRecords, getClip: getClip,
+    lastError: lastError, listRecords: listRecords, getClip: getClip, useUser: useUser, adoptLegacyIfNeeded: adoptLegacyIfNeeded,
     // pure helpers (unit-tested)
     crc32: crc32, buildZip: buildZip, readZip: readZip, toCsv: toCsv, CSV_COLS: CSV_COLS, planPrune: planPrune, clipFileName: clipFileName, extFor: extFor,
     fallbackLoad: fallbackLoad, fallbackPut: fallbackPut, fallbackClear: fallbackClear, resultsToCsv: resultsToCsv
@@ -4418,11 +4544,12 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     } catch (e) {}
   })();
 
-  // ---------- meta + queue state ----------
-  function loadMeta() { return lsGet(K.meta) || { init: false, cards: {} }; }
-  function saveMeta(m) { lsSet(K.meta, m); }
-  function loadQ(uid) { var q = lsGet(K.sync); return q && q.uid === uid ? q : { uid: uid, synced: {}, retry: {} }; }
-  function saveQ(q) { lsSet(K.sync, q); }
+  // ---------- meta + queue state (per signed-in user) ----------
+  function userKey(name) { return st.uid ? 'sm.u.' + st.uid + '.' + name : null; }
+  function loadMeta() { var k = userKey('cloud.meta'); return (k && lsGet(k)) || { init: false, cards: {} }; }
+  function saveMeta(m) { var k = userKey('cloud.meta'); if (k) lsSet(k, m); }
+  function loadQ(uid) { var k = uid ? 'sm.u.' + uid + '.cloud.sync' : null, q = k && lsGet(k); return q && q.uid === uid ? q : { uid: uid, synced: {}, retry: {} }; }
+  function saveQ(q) { if (q && q.uid) lsSet('sm.u.' + q.uid + '.cloud.sync', q); }
 
   function onCardsSaved(cards) {
     var m = loadMeta();
@@ -4442,19 +4569,45 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   }
 
   // ---------- auth ----------
+  var explicitSignOut = false;
+  function peekStoredSession() {
+    var who = lsGet(K.who), raw = false;
+    try { raw = !!localStorage.getItem(K.auth); } catch (e) {}
+    if (who && who.uid && raw) {
+      st.status = 'signedIn'; st.email = who.email; st.uid = who.uid; st.offlineSession = true;
+      return true;
+    }
+    return false;
+  }
+  function isRetryableAuth(err) {
+    var m = String((err && (err.message || err.error_description)) || err || '');
+    var c = err && (err.code || err.name || err.status || err.statusCode);
+    if (!navigator.onLine) return true;
+    if (c === 'AuthRetryableFetchError' || /failed to fetch|networkerror|load failed|timeout|temporar|503|429/i.test(m) || c === 0) return true;
+    return false;
+  }
   function onSession(session, event) {
     sess = session || null;
     if (session && session.user) {
       var firstTime = st.uid !== session.user.id || firstSyncFor !== session.user.id;
+      explicitSignOut = false;
       lsSet(K.who, { uid: session.user.id, email: session.user.email });
       lsDel(K.pending);
       setState({ status: 'signedIn', email: session.user.email, uid: session.user.id, pendingEmail: null, offlineSession: false, error: null, msg: event === 'SIGNED_IN' && firstTime ? 'Signed in.' : st.msg });
       if (firstTime) { firstSyncFor = session.user.id; syncNow({ cards: true, verses: true, attempts: true, force: true }); }
+    } else if (explicitSignOut) {
+      setState({ status: 'signedOut', email: null, uid: null, offlineSession: false });
     } else {
       var who = lsGet(K.who), raw = false;
       try { raw = !!localStorage.getItem(K.auth); } catch (e) {}
-      if (who && raw && event !== 'SIGNED_OUT') {
-        // a stored session we could not refresh right now (offline): stay "signed in", sync resumes when it can
+      // Keep a cached session through network trouble. Only drop it when the user signs out
+      // or the server has definitively rejected the refresh token (storage already cleared, and we're online).
+      if (who && who.uid && (raw || !navigator.onLine || event !== 'SIGNED_OUT')) {
+        setState({ status: 'signedIn', email: who.email, uid: who.uid, offlineSession: !raw || !navigator.onLine });
+      } else if (event === 'SIGNED_OUT' && who && who.uid && !raw && navigator.onLine) {
+        lsDel(K.who);
+        setState({ status: st.pendingEmail ? 'codeSent' : 'signedOut', email: null, uid: null, offlineSession: false });
+      } else if (who && who.uid) {
         setState({ status: 'signedIn', email: who.email, uid: who.uid, offlineSession: true });
       } else {
         setState({ status: st.pendingEmail ? 'codeSent' : 'signedOut', email: null, uid: null, offlineSession: false });
@@ -4462,12 +4615,19 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     }
   }
   function init() {
-    var pend = lsGet(K.pending);
-    if (pend && pend.email && Date.now() - pend.at < 30 * 60 * 1000) { st.pendingEmail = pend.email; st.status = 'codeSent'; lastSentAt = pend.at; }
-    if (typeof window.supabase === 'undefined' || !window.supabase.createClient) { st.available = false; return; }
+    var test = typeof window !== 'undefined' && window.__smTestUser;
+    if (test && test.uid) {
+      st.available = true; st.status = 'signedIn'; st.uid = test.uid; st.email = test.email || 'test@local'; st.testUser = true;
+    } else {
+      var pend = lsGet(K.pending);
+      if (pend && pend.email && Date.now() - pend.at < 30 * 60 * 1000) { st.pendingEmail = pend.email; st.status = 'codeSent'; lastSentAt = pend.at; }
+      peekStoredSession();
+    }
+    if (typeof window.supabase === 'undefined' || !window.supabase.createClient) { if (!st.testUser) st.available = false; return; }
     try {
       sb = window.supabase.createClient(URL, KEY, { auth: { storageKey: K.auth, persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' } });
       st.available = true;
+      if (st.testUser) return;
       sb.auth.onAuthStateChange(function (event, session) { setTimeout(function () { onSession(session, event); }, 0); });
       var h = String(location.hash || '');
       if (/error_description=/.test(h)) {
@@ -4546,6 +4706,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     }
   }
   async function signOut() {
+    explicitSignOut = true;
     clearTimeout(timers.cards);
     try { if (sb) await sb.auth.signOut({ scope: 'local' }); } catch (e) {}
     lsDel(K.who); sess = null; firstSyncFor = null;
@@ -4636,7 +4797,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   }
   function syncNow(opts) {
     opts = opts || { cards: true, verses: true, attempts: true };
-    if (!sb || st.status !== 'signedIn') return Promise.resolve();
+    if (st.testUser || !sb || st.status !== 'signedIn') return Promise.resolve();
     if (running) { again = Object.assign(again || {}, opts); return running; }
     running = (async function () {
       setState({ syncing: true });
@@ -4942,8 +5103,10 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   var G = Grading, S = Scheduler;
 
   // ---------- state ----------
-  var settings = Store.loadSettings();
+  // settings/cards/log are filled in boot() once we know who is signed in. Until then the sign-in gate is shown.
+  var settings = Object.assign({}, Store.DEFAULTS);
   function isDemo() { return !!settings.demoMode; }
+  function signedIn() { return !!(window.Cloud && Cloud.state().status === 'signedIn' && Cloud.state().uid); }
   function today() { return S.today(isDemo() ? (settings.demoDayOffset || 0) : (settings.dayOffset || 0)); }
   function schedCfg() {
     return Object.assign({}, S.CFG, {
@@ -4959,22 +5122,29 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   }
   // Cloud sync (cloud.js) is optional; changes the app makes by itself (library import, day roll-over) must not look like progress edits.
   function quietly(fn) { return window.Cloud ? window.Cloud.quiet(fn) : fn(); }
-  var cards = Store.loadCards(isDemo());
-  var log = Store.loadLog(isDemo());
-  if (isDemo() && (!cards || !cards.length || settings.demoSeedVersion !== S.DEMO_SEED_VERSION)) {
-    cards = S.demoSpread(window.SEED_VERSES, today(), schedCfg());
-    Store.saveCards(cards, true);
-    settings.demoSeedVersion = S.DEMO_SEED_VERSION;
-    Store.saveSettings(settings);
-  } else if (!isDemo()) {
-    var imported = applyLibraryImport(cards, today());
-    if (!cards || !cards.length || imported.changed) {
-      cards = imported.cards;
-      quietly(function () { Store.saveCards(cards, false); });
-    }
-  }
+  var cards = [];
+  var log = [];
   var tab = 'study';
   var view = document.getElementById('view');
+  var gated = false;
+
+  function hydrateDeck() {
+    settings = Store.loadSettings();
+    cards = Store.loadCards(isDemo());
+    log = Store.loadLog(isDemo());
+    if (isDemo() && (!cards || !cards.length || settings.demoSeedVersion !== S.DEMO_SEED_VERSION)) {
+      cards = S.demoSpread(window.SEED_VERSES, today(), schedCfg());
+      Store.saveCards(cards, true);
+      settings.demoSeedVersion = S.DEMO_SEED_VERSION;
+      Store.saveSettings(settings);
+    } else if (!isDemo()) {
+      var imported = applyLibraryImport(cards, today());
+      if (!cards || !cards.length || imported.changed) {
+        cards = imported.cards;
+        quietly(function () { Store.saveCards(cards, false); });
+      }
+    }
+  }
 
   function saveCards() { Store.saveCards(cards, isDemo()); }
   function saveLog() { Store.saveLog(log, isDemo()); }
@@ -4982,7 +5152,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   // ---------- debug log (on-device, IndexedDB) ----------
   // One record per recite attempt, written at the same moments the existing results log is. Recording never touches grading,
   // scheduling or the UI: every write is asynchronous, queued and failure-tolerant.
-  var APP_VERSION = 'sm-v21';
+  var APP_VERSION = 'sm-v22';
   var SESSION_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   var VOICE_RMS = 0.02;
   var clipState = { off: false, reason: '', suspects: 0 };   // off: a recorder failure turned clip capture off for this session
@@ -6381,7 +6551,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
       box.appendChild(h('p', { class: 'dim small' }, 'Attempts and their recordings upload automatically, your card progress follows you between devices, and the verse list comes from your Supabase table.'));
       box.appendChild(h('div', { class: 'actions row' },
         h('button', { class: 'btn primary', id: 'cloud-sync', onclick: function () { C.syncNow(); } }, 'Sync now'),
-        h('button', { class: 'btn', id: 'cloud-signout', onclick: function () { if (confirm('Sign out on this device? Your verses and progress stay here.')) C.signOut(); } }, 'Sign out')));
+        h('button', { class: 'btn', id: 'cloud-signout', onclick: function () { if (confirm('Sign out on this device? Your verses and progress stay here, and you will need to sign in again to see them.')) C.signOut(); } }, 'Sign out')));
     } else if (s.status === 'codeSent' && s.pendingEmail) {
       box.appendChild(h('p', { class: 'cloud-who' }, 'A sign-in link was sent to ', h('b', null, s.pendingEmail), '.'));
       var paste = h('textarea', { id: 'cloud-paste', rows: '3', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'https://…/auth/v1/verify?token=…', 'aria-label': 'Paste the sign-in link', value: keepPaste });
@@ -6396,7 +6566,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
         h('button', { class: 'btn', id: 'cloud-resend', disabled: s.busy, onclick: function () { C.sendCode(s.pendingEmail); } }, 'Send a new link'),
         h('button', { class: 'btn', id: 'cloud-cancel', onclick: function () { C.cancelCode(); } }, 'Use a different email')));
     } else {
-      box.appendChild(h('p', { class: 'dim small' }, 'Optional. Sign in to back up every attempt and recording, keep your progress in step across your phone and Mac, and load your verses from your Supabase table. Without signing in, everything works on this device exactly as before.'));
+      box.appendChild(h('p', { class: 'dim small' }, 'Enter your email and we\'ll send a sign-in link. Then long-press the link in Mail, copy it, and paste it below. Don\'t tap the link: it opens your browser, not this app.'));
       var em = h('input', { type: 'email', id: 'cloud-email', inputmode: 'email', autocomplete: 'email', autocapitalize: 'none', spellcheck: 'false', placeholder: 'you@example.com', 'aria-label': 'Email address', value: keepEmail });
       var paste0 = h('textarea', { id: 'cloud-paste', rows: '3', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'https://…/auth/v1/verify?token=…', 'aria-label': 'Paste the sign-in link', value: keepPaste });
       var send = function () { C.sendCode(em.value); };
@@ -6409,6 +6579,66 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
       box.appendChild(h('div', { class: 'actions row' }, h('button', { class: 'btn', id: 'cloud-verify', disabled: s.busy, onclick: goPaste }, s.busy ? 'Checking…' : 'Sign in with the link')));
     }
     box.appendChild(msg);
+  }
+
+
+  function renderGate() {
+    gated = true;
+    document.body.classList.add('gated');
+    var tabs = document.getElementById('tabs');
+    if (tabs) tabs.hidden = true;
+    var flag = document.getElementById('demoflag');
+    if (flag) flag.hidden = true;
+    clear(view);
+    var box = h('div', { id: 'cloudbox', class: 'gate-form' });
+    view.appendChild(h('div', { class: 'gate' },
+      h('h1', { class: 'page-title gate-title' }, 'Scripture Memory'),
+      h('p', { class: 'gate-lead' }, 'Sign in to open your verses and progress on this device.'),
+      box
+    ));
+    renderCloud(box);
+    if (cloudOff) cloudOff();
+    cloudOff = window.Cloud ? window.Cloud.onChange(function () {
+      if (Cloud.state().status === 'signedIn' && Cloud.state().uid) { enterSession(); return; }
+      if (document.body.contains(box)) renderCloud(box);
+    }) : null;
+  }
+  function enterSession() {
+    var uid = Cloud.state().uid;
+    if (!uid || !gated) return;
+    try { Store.setUser(uid); Store.adoptLegacy(uid); } catch (e) {}
+    var started = false;
+    function start() {
+      if (started || !gated) return;
+      started = true;
+      if (window.DebugLog && DebugLog.useUser) { try { DebugLog.useUser(uid); } catch (e) {} }
+      hydrateDeck();
+      gated = false;
+      document.body.classList.remove('gated');
+      var tabsEl = document.getElementById('tabs');
+      if (tabsEl) tabsEl.hidden = false;
+      if (cloudOff) { cloudOff(); cloudOff = null; }
+      try { DebugLog.prune(); } catch (e) {}
+      setTab();
+      if (window.Cloud) {
+        window.Cloud.attach({
+          today: today,
+          getCards: function () { return isDemo() ? null : cards; },
+          setCards: function (next) { if (isDemo()) return; cards = next; Store.saveCards(cards, false); },
+          changed: function () { if (tab !== 'settings' && study.mode === 'idle' && !study.result) setTab(); }
+        });
+        window.Cloud.onChange(function (s) { if (s.status !== 'signedIn') location.reload(); });
+      }
+    }
+    if (window.DebugLog && DebugLog.useUser) {
+      try { DebugLog.useUser(uid); } catch (e) {}
+      if (DebugLog.adoptLegacyIfNeeded) {
+        var fallback = setTimeout(start, 4000);
+        DebugLog.adoptLegacyIfNeeded(uid).then(function () { clearTimeout(fallback); start(); }, function () { clearTimeout(fallback); start(); });
+        return;
+      }
+    }
+    start();
   }
 
   function renderSettings() {
@@ -6542,6 +6772,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 
   // ---------- tabs ----------
   function setTab() {
+    if (!signedIn()) { renderGate(); return; }
     Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) { var on = b.getAttribute('data-tab') === tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     if (tab !== 'study') {
       if (study.sess) { study.sess.cancel(); study.sess = null; if (study.mode === 'listening') study.mode = 'idle'; }
@@ -6582,7 +6813,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   // test hook (harmless): lets headless tests drive the app without a microphone
   window.__sm = {
     gradeAttempt: function (t) { return gradeAttempt(t, 'typed'); },
-    state: function () { return { cards: cards, log: log, study: study, settings: settings, demo: isDemo() }; },
+    state: function () { return { cards: cards, log: log, study: study, settings: settings, demo: isDemo(), gated: !signedIn(), uid: Store.userId && Store.userId() }; },
     // 'study' opens the focused recite session for the current card; goToday() shows the Today screen instead
     setTab: function (t) { tab = t; if (t === 'study') study.inSession = true; setTab(); },
     goToday: function () { if (study.endless) { bookmarkEndless(study.cardId, !!study.result); study.endless = false; study.endlessSeen = []; study.cardId = null; } tab = 'study'; study.inSession = false; study.mode = 'idle'; study.result = null; setTab(); },
@@ -6597,16 +6828,30 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
       exportDebug: function () { var m = document.createElement('p'), r = document.createElement('div'); return exportDebug(m, r).then(function () { return m.textContent; }); }
     }
   };
-  DebugLog.prune();
-  setTab();
-  if (window.Cloud) window.Cloud.attach({
-    today: today,
-    getCards: function () { return isDemo() ? null : cards; },
-    setCards: function (next) { if (isDemo()) return; cards = next; Store.saveCards(cards, false); },
-    changed: function () { if (tab !== 'settings' && study.mode === 'idle' && !study.result) setTab(); }
-  });
-  // Warm the grading model shortly after launch so the first Review attempt does not wait on a download.
-  if (!window.__smNoPreload) setTimeout(function () { try { preloadGradingModel(false); } catch (e) {} }, 4000);
+  if (signedIn()) {
+    Store.setUser(Cloud.state().uid);
+    Store.adoptLegacy(Cloud.state().uid);
+    if (window.DebugLog && DebugLog.useUser) DebugLog.useUser(Cloud.state().uid);
+    hydrateDeck();
+    gated = false;
+    document.body.classList.remove('gated');
+    var tabsEl = document.getElementById('tabs');
+    if (tabsEl) tabsEl.hidden = false;
+    DebugLog.prune();
+    setTab();
+    if (window.Cloud) {
+      window.Cloud.attach({
+        today: today,
+        getCards: function () { return isDemo() ? null : cards; },
+        setCards: function (next) { if (isDemo()) return; cards = next; Store.saveCards(cards, false); },
+        changed: function () { if (tab !== 'settings' && study.mode === 'idle' && !study.result) setTab(); }
+      });
+      window.Cloud.onChange(function (s) { if (s.status !== 'signedIn') location.reload(); });
+    }
+    if (!window.__smNoPreload) setTimeout(function () { try { preloadGradingModel(false); } catch (e) {} }, 4000);
+  } else {
+    renderGate();
+  }
 })();
 
 </script>

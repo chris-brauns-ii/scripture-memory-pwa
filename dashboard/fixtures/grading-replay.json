@@ -1,0 +1,1918 @@
+{
+ "meta": {
+  "description": "Recorded strict-mode attempts (Dec 4-5 2026) replayed through grading.js. Transcripts and verse text only: no audio, ids, tokens or user agents.",
+  "source": "public.attempts + larger-model (Whisper medium.en) re-transcription of the stored clips",
+  "builtFrom": "sm25-review/attempts-meta.json + comparison.json",
+  "policy": "either: browser speech if perfect, else the transcript with fewer errors (ties to browser speech)",
+  "labels": {
+   "false-miss": "Chris said it right; the app recognizers got it wrong. expect.verdict is what SHOULD happen; knownGap marks that the current app flow still fails it.",
+   "real-slip": "A genuine recitation error that must stay a miss.",
+   "wrong-verse": "Recited a different verse.",
+   "snapshot": "Everything else: expectations are today's grading output, so any change shows up as a diff."
+  }
+ },
+ "cases": [
+  {
+   "id": "a001",
+   "ref": "2 Corinthians 5:14",
+   "translation": "NIV",
+   "refText": "For Christ’s love compels us, because we are convinced that one died for all, and therefore all died.",
+   "mode": "endless",
+   "appVersion": "sm-v15",
+   "at": "2026-12-04T18:33:42.49Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "For Christ love compels us because we are convinced that one died for all and therefore all died",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 1
+   }
+  },
+  {
+   "id": "a002",
+   "ref": "2 Corinthians 5:15",
+   "translation": "NIV",
+   "refText": "And he died for all, that those who live should no longer live for themselves but for him who died for them and was raised again.",
+   "mode": "endless",
+   "appVersion": "sm-v15",
+   "at": "2026-12-04T18:33:54.096Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "And he died for all that those who live should no longer live for themselves but for him who died for them and was raised again",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0
+   }
+  },
+  {
+   "id": "a003",
+   "ref": "1 Corinthians 10:13",
+   "translation": "NIV",
+   "refText": "No temptation has overtaken you except what is common to mankind. And God is faithful; he will not let you be tempted beyond what you can bear. But when you are tempted, he will also provide a way out so that you can endure it.",
+   "mode": "endless",
+   "appVersion": "sm-v15",
+   "at": "2026-12-04T18:34:07.717Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "No temptation has overtaking you except which is common a man God is faithful and will not let you be tempted beyond your abilities but with the temptation he will also provide a way of escape that you may be able to endure",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 21
+   }
+  },
+  {
+   "id": "a004",
+   "ref": "2 Timothy 2:22",
+   "translation": "ESV",
+   "refText": "So flee youthful passions and pursue righteousness, faith, love, and peace, along with those who call on the Lord from a pure heart.",
+   "mode": "endless",
+   "appVersion": "sm-v15",
+   "at": "2026-12-04T18:34:22.267Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "So the evil desires of youth and pursue righteousness faith love and peace along with those who call in the Lord out of a pure heart",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 8
+   }
+  },
+  {
+   "id": "a005",
+   "ref": "Proverbs 25:28",
+   "translation": "NIV",
+   "refText": "Like a city whose walls are broken through is a person who lacks self-control.",
+   "mode": "endless",
+   "appVersion": "sm-v15",
+   "at": "2026-12-04T18:34:34.304Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "Like a city whose walls are broken down is the man who lacks self-control",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 3
+   }
+  },
+  {
+   "id": "a006",
+   "ref": "Proverbs 5:21",
+   "translation": "ESV",
+   "refText": "For a man’s ways are before the eyes of the Lord, and he ponders all his paths.",
+   "mode": "endless",
+   "appVersion": "sm-v15",
+   "at": "2026-12-04T18:34:46.189Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "For man's waiter before the eyes of the Lord and he ponder all his past",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 5
+   }
+  },
+  {
+   "id": "a007",
+   "ref": "Proverbs 1:7",
+   "translation": "ESV",
+   "refText": "The fear of the Lord is the beginning of knowledge; fools despise wisdom and instruction.",
+   "mode": "endless",
+   "appVersion": "sm-v15",
+   "at": "2026-12-04T18:34:57.061Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "Fear of the Lord is the beginning of knowledge fools despise wisdom instruction",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 2
+   }
+  },
+  {
+   "id": "a008",
+   "ref": "Romans 3:23",
+   "translation": "ESV",
+   "refText": "for all have sinned and fall short of the glory of God,",
+   "mode": "endless",
+   "appVersion": "sm-v15",
+   "at": "2026-12-04T18:35:07.714Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "I got demonstrate his love for us and that while we were still sinners Christ died for us",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 17
+   }
+  },
+  {
+   "id": "a009",
+   "ref": "Romans 5:8",
+   "translation": "ESV",
+   "refText": "but God shows his love for us in that while we were still sinners, Christ died for us.",
+   "mode": "endless",
+   "appVersion": "sm-v15",
+   "at": "2026-12-04T18:35:19.545Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "The God demonstrates his love for us and that while we were still sinners Christ died for us",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 3
+   }
+  },
+  {
+   "id": "a010",
+   "ref": "Colossians 3:5",
+   "translation": "ESV",
+   "refText": "Put to death therefore what is earthly in you: sexual immorality, impurity, passion, evil desire, and covetousness, which is idolatry.",
+   "mode": "endless",
+   "appVersion": "sm-v15",
+   "at": "2026-12-04T18:35:30.669Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "So the evil decides of you no wait hold on let me start over",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 19
+   }
+  },
+  {
+   "id": "a011",
+   "ref": "1 Timothy 1:17",
+   "translation": "ESV",
+   "refText": "To the King of the ages, immortal, invisible, the only God, be honor and glory forever and ever. Amen.",
+   "mode": "endless",
+   "appVersion": "sm-v15",
+   "at": "2026-12-04T18:35:45.286Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "To the king of ages immortal invisible the only God the honor and glory forever and ever amen",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 2
+   }
+  },
+  {
+   "id": "a012",
+   "ref": "Galatians 6:14",
+   "translation": "ESV",
+   "refText": "But far be it from me to boast except in the cross of our Lord Jesus Christ, by which the world has been crucified to me, and I to the world.",
+   "mode": "endless",
+   "appVersion": "sm-v15",
+   "at": "2026-12-04T18:35:58.432Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "The bar it for me to both except in the cross of our Lord Jesus Christ I wish the world has been crucified to me and I to the world",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 7
+   }
+  },
+  {
+   "id": "a013",
+   "ref": "Proverbs 16:3",
+   "translation": "ESV",
+   "refText": "Commit your work to the Lord, and your plans will be established.",
+   "mode": "review",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:18:49.57Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "commit your work to the Lord and your plans will be established",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0
+   }
+  },
+  {
+   "id": "a014",
+   "ref": "2 Corinthians 5:14",
+   "translation": "NIV",
+   "refText": "For Christ’s love compels us, because we are convinced that one died for all, and therefore all died.",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:19:03.938Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "for Christ's love controls us because we are convinced that one died for all and therefore all died",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 1
+   }
+  },
+  {
+   "id": "a015",
+   "ref": "2 Corinthians 5:15",
+   "translation": "NIV",
+   "refText": "And he died for all, that those who live should no longer live for themselves but for him who died for them and was raised again.",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:19:17.753Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "and he died for all that those who live should no longer live for themselves but for him who died for them and was raised again",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0
+   }
+  },
+  {
+   "id": "a016",
+   "ref": "1 Corinthians 10:13",
+   "translation": "NIV",
+   "refText": "No temptation has overtaken you except what is common to mankind. And God is faithful; he will not let you be tempted beyond what you can bear. But when you are tempted, he will also provide a way out so that you can endure it.",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:19:32.441Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "no temptation has overtaken you except which is common to man got his faithful and will not let you be tempted beyond your abilities but with the Temptation he will also provide a way of Escape that you may be able to endure",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 21
+   }
+  },
+  {
+   "id": "a017",
+   "ref": "2 Timothy 2:22",
+   "translation": "ESV",
+   "refText": "So flee youthful passions and pursue righteousness, faith, love, and peace, along with those who call on the Lord from a pure heart.",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:19:45.647Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "so flee the evil desires of Youth and pursue righteousness Faith love and peace along with those who call in the Lord out of a pure heart",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 8
+   }
+  },
+  {
+   "id": "a018",
+   "ref": "Proverbs 25:28",
+   "translation": "NIV",
+   "refText": "Like a city whose walls are broken through is a person who lacks self-control.",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:19:56.025Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "like a city whose walls are broken down is a man who lacks self-control",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 2
+   }
+  },
+  {
+   "id": "a019",
+   "ref": "Proverbs 5:21",
+   "translation": "ESV",
+   "refText": "For a man’s ways are before the eyes of the Lord, and he ponders all his paths.",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:20:08.822Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "for a man's ways or before the eyes of the Lord and He Ponders his paths",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 1
+   }
+  },
+  {
+   "id": "a020",
+   "ref": "Proverbs 1:7",
+   "translation": "ESV",
+   "refText": "The fear of the Lord is the beginning of knowledge; fools despise wisdom and instruction.",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:20:20.369Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "the fear of the Lord is the beginning of knowledge fools despise wisdom and instruction",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0
+   }
+  },
+  {
+   "id": "a021",
+   "ref": "Romans 3:23",
+   "translation": "ESV",
+   "refText": "for all have sinned and fall short of the glory of God,",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:20:27.575Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "for all have seen involved short of the glory of God",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 3
+   }
+  },
+  {
+   "id": "a022",
+   "ref": "Romans 5:8",
+   "translation": "ESV",
+   "refText": "but God shows his love for us in that while we were still sinners, Christ died for us.",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:20:40.126Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "but God demonstrates his love for us and that while we were still sinners Christ died for us",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 2
+   }
+  },
+  {
+   "id": "a023",
+   "ref": "Colossians 3:5",
+   "translation": "ESV",
+   "refText": "Put to death therefore what is earthly in you: sexual immorality, impurity, passion, evil desire, and covetousness, which is idolatry.",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:20:55.974Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "put to death there for what is Earthly in you sexual immorality and Purity passion evil desire and covetousness which is idolatry",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 2
+   }
+  },
+  {
+   "id": "a024",
+   "ref": "1 Timothy 1:17",
+   "translation": "ESV",
+   "refText": "To the King of the ages, immortal, invisible, the only God, be honor and glory forever and ever. Amen.",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:21:08.919Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "to the king of Ages Immortal invisible the only God be honor and Glory forever and ever amen",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 1
+   }
+  },
+  {
+   "id": "a025",
+   "ref": "Galatians 6:14",
+   "translation": "ESV",
+   "refText": "But far be it from me to boast except in the cross of our Lord Jesus Christ, by which the world has been crucified to me, and I to the world.",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:21:21.55Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "but far be it for me to boast except in the cross of our Lord Jesus Christ by which the world has been crucified to me and I to the world",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 1
+   }
+  },
+  {
+   "id": "a026",
+   "ref": "Ephesians 2:8",
+   "translation": "ESV",
+   "refText": "For by grace you have been saved through faith. And this is not your own doing; it is the gift of God,",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:21:33.239Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "for by Grace you have been saved through faith and this is not of your own doing it is the gift of God",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 1
+   }
+  },
+  {
+   "id": "a027",
+   "ref": "Matthew 28:19",
+   "translation": "ESV",
+   "refText": "Go therefore and make disciples of all nations, baptizing them in the name of the Father and of the Son and of the Holy Spirit,",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:21:45.674Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "go there for and Make Disciples of all Nations baptizing them in the name of the father and of the son and of the Holy Spirit",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0
+   }
+  },
+  {
+   "id": "a028",
+   "ref": "Matthew 28:20",
+   "translation": "ESV",
+   "refText": "teaching them to observe all that I have commanded you. And behold, I am with you always, to the end of the age.”",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:21:57.7Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "teaching them to observe all that I have commanded you and behold and with you always to the end of the age",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 2
+   }
+  },
+  {
+   "id": "a029",
+   "ref": "Matthew 5:11",
+   "translation": "ESV",
+   "refText": "“Blessed are you when others revile you and persecute you and utter all kinds of evil against you falsely on my account.",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:22:11.894Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "blessed are you when others revile you and persecute you and other all kinds of evil against you falsely on my account",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0
+   }
+  },
+  {
+   "id": "a030",
+   "ref": "Matthew 5:12",
+   "translation": "ESV",
+   "refText": "Rejoice and be glad, for your reward is great in heaven, for so they persecuted the prophets who were before you.",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:22:24.151Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "rejoice and be glad for your reward is great in heaven for so they persecuted the prophets who were before you",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0
+   }
+  },
+  {
+   "id": "a031",
+   "ref": "Galatians 2:20",
+   "translation": "ESV",
+   "refText": "I have been crucified with Christ. It is no longer I who live, but Christ who lives in me. And the life I now live in the flesh I live by faith in the Son of God, who loved me and gave himself for me.",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:22:37.772Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "I have been crucified with Christ it is no longer I live but Christ who lives in me and the life I not live in the flesh I live it by the by faith in the Son of God who loved me and gave himself for me",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 5
+   }
+  },
+  {
+   "id": "a032",
+   "ref": "Romans 10:9",
+   "translation": "ESV",
+   "refText": "because, if you confess with your mouth that Jesus is Lord and believe in your heart that God raised him from the dead, you will be saved.",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:22:52.425Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "if you confess with your mouth that Jesus is Lord and believe in your heart that God raised him from the dead you will be saved",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 1
+   }
+  },
+  {
+   "id": "a033",
+   "ref": "1 Corinthians 10:31",
+   "translation": "ESV",
+   "refText": "So, whether you eat or drink, or whatever you do, do all to the glory of God.",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:23:11.134Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "no temptation is overtaking you that way no let me start over do nothing whatever you do in order to do everything in the name of the Lord Jesus giving thanks to God the Father through him",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 29
+   }
+  },
+  {
+   "id": "a034",
+   "ref": "Titus 2:11",
+   "translation": "ESV",
+   "refText": "For the grace of God has appeared, bringing salvation for all people,",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:23:32.376Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "for God's Grace's appeared training us to announce worldly passions and to live self-controlled upright and got their lives in the presidency age",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 23
+   }
+  },
+  {
+   "id": "a035",
+   "ref": "Titus 2:12",
+   "translation": "ESV",
+   "refText": "training us to renounce ungodliness and worldly passions, and to live self-controlled, upright, and godly lives in the present age,",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:23:58.304Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "training us to renounce Godly Passions and to live self-controlled upright and godly lives in the present age",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 3
+   }
+  },
+  {
+   "id": "a036",
+   "ref": "Titus 2:13",
+   "translation": "ESV",
+   "refText": "waiting for our blessed hope, the appearing of the glory of our great God and Savior Jesus Christ,",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:24:10.053Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "waiting for a blessed hope the appearing of the glory of our great God and Savior Jesus Christ",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 1
+   }
+  },
+  {
+   "id": "a037",
+   "ref": "Titus 2:14",
+   "translation": "ESV",
+   "refText": "who gave himself for us to redeem us from all lawlessness and to purify for himself a people for his own possession who are zealous for good works.",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:24:26.754Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "who gave himself for us to redeem us from all lawlessness into purify for himself a people for his own possession for zealous for good works",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 4
+   }
+  },
+  {
+   "id": "a038",
+   "ref": "2 Corinthians 10:5",
+   "translation": "ESV",
+   "refText": "We destroy arguments and every lofty opinion raised against the knowledge of God, and take every thought captive to obey Christ,",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:24:44.531Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "not that I have already obtained it or in perfect but I press on to make it my own because Christ has made me his own",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 25
+   }
+  },
+  {
+   "id": "a039",
+   "ref": "Philemon 6",
+   "translation": "ESV",
+   "refText": "and I pray that the sharing of your faith may become effective for the full knowledge of every good thing that is in us for the sake of Christ.",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:24:57.006Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "and I pray that the sharing of your faith may become effective for the full knowledge of every good thing that is in us for the sake of Christ",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0
+   }
+  },
+  {
+   "id": "a040",
+   "ref": "John 8:31",
+   "translation": "ESV",
+   "refText": "So Jesus said to the Jews who had believed him, “If you abide in my word, you are truly my disciples,",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:25:12.408Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "he said to them little children you are from God and you have overcome them for he was in he was greater than he was in the world",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 25
+   }
+  },
+  {
+   "id": "a041",
+   "ref": "John 8:32",
+   "translation": "ESV",
+   "refText": "and you will know the truth, and the truth will set you free.”",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:25:24.75Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "you will know the truth and the truth will set you free",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 1
+   }
+  },
+  {
+   "id": "a042",
+   "ref": "Isaiah 41:10",
+   "translation": "ESV",
+   "refText": "fear not, for I am with you; be not dismayed, for I am your God; I will strengthen you, I will help you, I will uphold you with my righteous right hand.",
+   "mode": "endless",
+   "appVersion": "sm-v16",
+   "at": "2026-12-04T20:25:42.078Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "if you're not fine with you be not dismayed for I'm your God I will strengthen you I will help you I will uphold you with my righteous right hand",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 5
+   }
+  },
+  {
+   "id": "a043",
+   "ref": "2 Corinthians 5:14",
+   "translation": "NIV",
+   "refText": "For Christ’s love compels us, because we are convinced that one died for all, and therefore all died.",
+   "mode": "endless",
+   "appVersion": "sm-v17",
+   "at": "2026-12-04T20:43:24.27Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "for Christ's love compels us because we are convinced that when I crawl in there for all that",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 6
+   }
+  },
+  {
+   "id": "a044",
+   "ref": "Psalm 46:5",
+   "translation": "ESV",
+   "refText": "God is in the midst of her; she shall not be moved; God will help her when morning dawns.",
+   "mode": "review",
+   "appVersion": "sm-v18",
+   "at": "2026-12-05T12:33:58.257Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "Blah blah blah",
+    "whisper": "blah blah blah",
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 19
+   }
+  },
+  {
+   "id": "a045",
+   "ref": "Psalm 49:5",
+   "translation": "ESV",
+   "refText": "Why should I fear in times of trouble, when the iniquity of those who cheat me surrounds me,",
+   "mode": "review",
+   "appVersion": "sm-v21",
+   "at": "2026-12-05T14:04:35.252Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "oh God you are my God earnestly I Seek You My Soul thirst for you my flesh faints for you as in a dry and weary land where there is no water",
+    "whisper": "Oh God, you are my God. Earnestly I seek you. My soul thirsts for you. My flesh faints for you as in a dry and weary land where there is no water.",
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 31
+   }
+  },
+  {
+   "id": "a046",
+   "ref": "Psalm 49:5",
+   "translation": "ESV",
+   "refText": "Why should I fear in times of trouble, when the iniquity of those who cheat me surrounds me,",
+   "mode": "correction",
+   "appVersion": "sm-v21",
+   "at": "2026-12-05T14:04:51.559Z",
+   "label": "real-slip",
+   "note": "Said \"faint\" for \"fear\" (every model heard it).",
+   "transcripts": {
+    "webspeech": "why should I faint in times of trouble when the iniquity of those who cheat me surrounds me",
+    "whisper": "Why should I faint in times of trouble when the iniquity of those who cheat me surrounds me?",
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "ops": [
+     {
+      "type": "sub",
+      "heard": "faint",
+      "target": "fear"
+     }
+    ]
+   }
+  },
+  {
+   "id": "a047",
+   "ref": "Psalm 49:5",
+   "translation": "ESV",
+   "refText": "Why should I fear in times of trouble, when the iniquity of those who cheat me surrounds me,",
+   "mode": "correction",
+   "appVersion": "sm-v21",
+   "at": "2026-12-05T14:05:05.881Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "why should I faint in times of trouble when the when the iniquity of those who cheat me surrounds me",
+    "whisper": "Why should I faint in times of trouble when the iniquity of those who cheat me surrounds me?",
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 1
+   }
+  },
+  {
+   "id": "a048",
+   "ref": "Psalm 49:5",
+   "translation": "ESV",
+   "refText": "Why should I fear in times of trouble, when the iniquity of those who cheat me surrounds me,",
+   "mode": "correction",
+   "appVersion": "sm-v21",
+   "at": "2026-12-05T14:05:20.63Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "why should I fear in times of trouble when the iniquity of those who cheat me surrounds me",
+    "whisper": "Why should I fear in times of trouble when the iniquity of those who cheat me surrounds me?",
+    "large": null
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0
+   }
+  },
+  {
+   "id": "a049",
+   "ref": "Psalm 49:5",
+   "translation": "ESV",
+   "refText": "Why should I fear in times of trouble, when the iniquity of those who cheat me surrounds me,",
+   "mode": "correction",
+   "appVersion": "sm-v21",
+   "at": "2026-12-05T14:05:32.316Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "why should I fear in times of trouble when the iniquity of those who cheat me surrounds me",
+    "whisper": "Why should I fear in times of trouble when the iniquity of those who cheat me surrounds me?",
+    "large": null
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0
+   }
+  },
+  {
+   "id": "a050",
+   "ref": "Psalm 49:5",
+   "translation": "ESV",
+   "refText": "Why should I fear in times of trouble, when the iniquity of those who cheat me surrounds me,",
+   "mode": "correction",
+   "appVersion": "sm-v21",
+   "at": "2026-12-05T14:05:42.295Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "why should I hear in times of trouble and when the inequity of those who cheat me surrounds me",
+    "whisper": "Why should I fear in times of trouble when the iniquity of those who cheat me surrounds me?",
+    "large": null
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0
+   }
+  },
+  {
+   "id": "a051",
+   "ref": "2 Corinthians 5:15",
+   "translation": "NIV",
+   "refText": "And he died for all, that those who live should no longer live for themselves but for him who died for them and was raised again.",
+   "mode": "endless",
+   "appVersion": "sm-v21",
+   "at": "2026-12-05T14:06:10.55Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "and he died for all that those who live should no longer live for themselves but for him who died for them and was raised again",
+    "whisper": "And he died for all that those who lived and no longer lived for themselves, but for him who died for them and was raised again.",
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0
+   }
+  },
+  {
+   "id": "a052",
+   "ref": "1 Corinthians 10:13",
+   "translation": "NIV",
+   "refText": "No temptation has overtaken you except what is common to mankind. And God is faithful; he will not let you be tempted beyond what you can bear. But when you are tempted, he will also provide a way out so that you can endure it.",
+   "mode": "endless",
+   "appVersion": "sm-v21",
+   "at": "2026-12-05T14:18:27.12Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "no temptation has overtaken you except what is common to man got his faithful and will not let you be tempted beyond your abilities but with the Temptation he will also provide a way of Escape that you may be able to endure",
+    "whisper": "The temptation has overtaken you except what is common to man, God is faithful and will not let you be tempted beyond your abilities but with the temptation he will also provide a way of escape that you may be able to endure.",
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 19
+   }
+  },
+  {
+   "id": "a053",
+   "ref": "2 Timothy 2:22",
+   "translation": "ESV",
+   "refText": "So flee youthful passions and pursue righteousness, faith, love, and peace, along with those who call on the Lord from a pure heart.",
+   "mode": "endless",
+   "appVersion": "sm-v21",
+   "at": "2026-12-05T14:18:45.09Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "so flee the evil desires of Youth and pursue righteousness Faith love and peace along with those who call in the Lord out of a pure heart",
+    "whisper": "So flee the evil desires of youth and pursue righteousness, faith, love and peace along with those who call in the Lord out of a pure heart.",
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 8
+   }
+  },
+  {
+   "id": "a054",
+   "ref": "Proverbs 25:28",
+   "translation": "NIV",
+   "refText": "Like a city whose walls are broken through is a person who lacks self-control.",
+   "mode": "endless",
+   "appVersion": "sm-v21",
+   "at": "2026-12-05T14:18:59.998Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "like a city whose walls are broken down as a man who lacks self-control",
+    "whisper": "like a city whose walls are broken down as a man who lacks self-control.",
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 3
+   }
+  },
+  {
+   "id": "a055",
+   "ref": "Proverbs 5:21",
+   "translation": "ESV",
+   "refText": "For a man’s ways are before the eyes of the Lord, and he ponders all his paths.",
+   "mode": "endless",
+   "appVersion": "sm-v21",
+   "at": "2026-12-05T14:19:15.752Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "the man's ways before the eyes of the Lord and He Ponders his pets",
+    "whisper": "The man's laser before the eyes of the Lord and he ponders his paths.",
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 5
+   }
+  },
+  {
+   "id": "a056",
+   "ref": "Proverbs 1:7",
+   "translation": "ESV",
+   "refText": "The fear of the Lord is the beginning of knowledge; fools despise wisdom and instruction.",
+   "mode": "endless",
+   "appVersion": "sm-v21",
+   "at": "2026-12-05T14:19:33.901Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "the fear of the Lord is the beginning of knowledge fools despise wisdom and instruction",
+    "whisper": "The fear of the Lord is the beginning of knowledge, fools despise wisdom and instruction.",
+    "large": null
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0
+   }
+  },
+  {
+   "id": "a057",
+   "ref": "Romans 3:23",
+   "translation": "ESV",
+   "refText": "for all have sinned and fall short of the glory of God,",
+   "mode": "endless",
+   "appVersion": "sm-v21",
+   "at": "2026-12-05T14:19:43.846Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "for all of sin and fallen short of the glory of God",
+    "whisper": "For all have sinned and fallen short of the glory of God.",
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 1
+   }
+  },
+  {
+   "id": "a058",
+   "ref": "Psalm 49:5",
+   "translation": "ESV",
+   "refText": "Why should I fear in times of trouble, when the iniquity of those who cheat me surrounds me,",
+   "mode": "review",
+   "appVersion": "sm-v24",
+   "at": "2026-12-05T15:05:45.92Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "Oh God you are my God Ernestly I seek you my soul thirst for you my flesh faint for you as in a dry and weary land where there is no water",
+    "whisper": null,
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 31
+   }
+  },
+  {
+   "id": "a059",
+   "ref": "Romans 5:8",
+   "translation": "ESV",
+   "refText": "but God shows his love for us in that while we were still sinners, Christ died for us.",
+   "mode": "practice",
+   "appVersion": "sm-v24",
+   "at": "2026-12-05T15:06:44.938Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "But God chose his love for us and that while we were still sinners Christ died for us",
+    "whisper": "But God chose His love for us and that while we were still sinners Christ died for us.",
+    "large": null
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 2
+   }
+  },
+  {
+   "id": "a060",
+   "ref": "Romans 5:8",
+   "translation": "ESV",
+   "refText": "but God shows his love for us in that while we were still sinners, Christ died for us.",
+   "mode": "practice",
+   "appVersion": "sm-v24",
+   "at": "2026-12-05T15:06:59.516Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "But God shows his love for us in that while we were still sinners Christ died for us",
+    "whisper": "But God shows His love for us in that while we were still sinners Christ died for us.",
+    "large": null
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0
+   }
+  },
+  {
+   "id": "a061",
+   "ref": "2 Corinthians 5:14",
+   "translation": "NIV",
+   "refText": "For Christ’s love compels us, because we are convinced that one died for all, and therefore all died.",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:05:25.172Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "For Christ love compels us because we are convinced that one day for all and therefore all died",
+    "whisper": "For Christ's love compels us because we are convinced that one died for all and therefore all died.",
+    "large": null
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0
+   }
+  },
+  {
+   "id": "a062",
+   "ref": "2 Corinthians 5:14",
+   "translation": "NIV",
+   "refText": "For Christ’s love compels us, because we are convinced that one died for all, and therefore all died.",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:05:42.844Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "For Christ love compels us because we are convinced that one died for all and therefore all died",
+    "whisper": "For Christ's love compels us because we are convinced that one died for all and therefore all died.",
+    "large": "For Christ's love compels us because we are convinced that one died for all and therefore all died"
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0,
+    "largeVerdict": "pass"
+   }
+  },
+  {
+   "id": "a063",
+   "ref": "2 Corinthians 5:15",
+   "translation": "NIV",
+   "refText": "And he died for all, that those who live should no longer live for themselves but for him who died for them and was raised again.",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:05:51.961Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "And he died for all that those who live should no longer live for themselves but for him who died for them and was raised again",
+    "whisper": null,
+    "large": "And he died for all that those who live should no longer live for themselves, but for him who died for them and was raised again."
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0,
+    "largeVerdict": "pass"
+   }
+  },
+  {
+   "id": "a064",
+   "ref": "1 Corinthians 10:13",
+   "translation": "NIV",
+   "refText": "No temptation has overtaken you except what is common to mankind. And God is faithful; he will not let you be tempted beyond what you can bear. But when you are tempted, he will also provide a way out so that you can endure it.",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:06:09.021Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "No temptation has overtaken you that is not common to man God is faithful and will not let you be tempted beyond your abilities but with the temptation he will also provide a way of escape that you may be able to endure",
+    "whisper": "No temptation has overtaken you that is not common to man. God is faithful and will not let you be tempted beyond your abilities but with the temptation he will also provide a way of escape that you may be able to endure.",
+    "large": "No temptation has overtaken you that is not common to man. God is faithful and will not let you be tempted beyond your abilities, but with the temptation He will also provide a way of escape that you may be able to endure."
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 21,
+    "largeVerdict": "fail"
+   }
+  },
+  {
+   "id": "a065",
+   "ref": "2 Timothy 2:22",
+   "translation": "ESV",
+   "refText": "So flee youthful passions and pursue righteousness, faith, love, and peace, along with those who call on the Lord from a pure heart.",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:06:26.04Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "So feed the evil desires of youth and pursue righteousness faith love and peace along with those who call in the Lord out of a pure heart",
+    "whisper": "So, flee the evil desires of youth and pursue righteousness, faith, love and peace along with those who call on the Lord out of a pure heart.",
+    "large": "So flee the evil desires of youth and pursue righteousness, faith, love, and peace along with those who call on the Lord out of a pure heart."
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 7,
+    "largeVerdict": "fail"
+   }
+  },
+  {
+   "id": "a066",
+   "ref": "Proverbs 25:28",
+   "translation": "NIV",
+   "refText": "Like a city whose walls are broken through is a person who lacks self-control.",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:06:43.192Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "Like a city whose laws are broken down as a man who lacks self-control",
+    "whisper": "Like a city whose walls are broken down is a man who lacks self-control.",
+    "large": "Like a city whose walls are broken down as a man who lacks self-control."
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 2,
+    "largeVerdict": "fail"
+   }
+  },
+  {
+   "id": "a067",
+   "ref": "Proverbs 5:21",
+   "translation": "ESV",
+   "refText": "For a man’s ways are before the eyes of the Lord, and he ponders all his paths.",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:06:58.915Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "From a man's ways before the eyes of the Lord and he pondered his paths",
+    "whisper": "Tremans ways are before the eyes of the Lord and he ponders his paths.",
+    "large": "For a man's ways of affording the Lord and he"
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 4,
+    "largeVerdict": "fail"
+   }
+  },
+  {
+   "id": "a068",
+   "ref": "Proverbs 1:7",
+   "translation": "ESV",
+   "refText": "The fear of the Lord is the beginning of knowledge; fools despise wisdom and instruction.",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:07:10.28Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "The fear of the Lord is the beginning of knowledge fools despise wisdom and instruction",
+    "whisper": null,
+    "large": "The fear of the Lord is the beginning of knowledge. Fools despise wisdom and instruction."
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0,
+    "largeVerdict": "pass"
+   }
+  },
+  {
+   "id": "a069",
+   "ref": "Romans 3:23",
+   "translation": "ESV",
+   "refText": "for all have sinned and fall short of the glory of God,",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:07:21.272Z",
+   "label": "real-slip",
+   "note": "Said \"fallen\" for \"fall\" (a form slip).",
+   "transcripts": {
+    "webspeech": "For all have seen and fallen short of the glory of God",
+    "whisper": "For all have sinned and fallen short of the glory of God.",
+    "large": "For all have sinned and fallen short of the glory of God."
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "largeVerdict": "fail",
+    "ops": [
+     {
+      "type": "sub",
+      "heard": "fallen",
+      "target": "fall"
+     }
+    ]
+   }
+  },
+  {
+   "id": "a070",
+   "ref": "Romans 5:8",
+   "translation": "ESV",
+   "refText": "but God shows his love for us in that while we were still sinners, Christ died for us.",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:07:34.839Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "But God shows his love for us in that while we were still sinners Christ died for us",
+    "whisper": null,
+    "large": "But God shows his love for us in that while we were still sinners, Christ died for us."
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0,
+    "largeVerdict": "pass"
+   }
+  },
+  {
+   "id": "a071",
+   "ref": "Colossians 3:5",
+   "translation": "ESV",
+   "refText": "Put to death therefore what is earthly in you: sexual immorality, impurity, passion, evil desire, and covetousness, which is idolatry.",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:07:49.798Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "Put a debt therefore what is earthy in your sexual immorality impurity passion evil desire and coverage justness which is idolatry",
+    "whisper": "Put to death, therefore, what is earthly in you? Sexual immorality, impurity, passion, evil desire, and covetousness, which is idolatry.",
+    "large": "Put to death, therefore, what is earthly in you? Sexual immorality, impurity, passion, evil desire, and covetousness, which is idolatry."
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0,
+    "largeVerdict": "pass"
+   }
+  },
+  {
+   "id": "a072",
+   "ref": "1 Timothy 1:17",
+   "translation": "ESV",
+   "refText": "To the King of the ages, immortal, invisible, the only God, be honor and glory forever and ever. Amen.",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:08:00.476Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "To the king of the ages immortal invisible the only God be honor and glory forever and ever amen",
+    "whisper": null,
+    "large": "To the King of the ages, immortal, invisible, the only God, be honor and glory forever and ever. Amen."
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0,
+    "largeVerdict": "pass"
+   }
+  },
+  {
+   "id": "a073",
+   "ref": "Galatians 6:14",
+   "translation": "ESV",
+   "refText": "But far be it from me to boast except in the cross of our Lord Jesus Christ, by which the world has been crucified to me, and I to the world.",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:08:13.67Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "But far it for me to boast except in the cross of our Lord Jesus Christ by the witch the world has been crucified to me and I to the world",
+    "whisper": "But far be it from you to boast except in the cross of our Lord Jesus Christ by which the world has been crucified to me and I to the world.",
+    "large": "But far be it for me to boast except in the cross of our Lord Jesus Christ by which the world has been crucified to me and I to the world."
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 1,
+    "largeVerdict": "fail"
+   }
+  },
+  {
+   "id": "a074",
+   "ref": "Ephesians 2:8",
+   "translation": "ESV",
+   "refText": "For by grace you have been saved through faith. And this is not your own doing; it is the gift of God,",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:08:30.201Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "For by Grace you've been saved through faith and this is not of your own doing it is the gift of God not a result of work so that no one may boast",
+    "whisper": "For by grace you have been saved through faith and this is not of your own doing it is the gift of God not a result of works so that no one may boast.",
+    "large": "for by grace you have been saved through faith and this is not of your own doing it is the gift of God not a result of works so that no one may boast"
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 12,
+    "largeVerdict": "fail"
+   }
+  },
+  {
+   "id": "a075",
+   "ref": "Matthew 28:19",
+   "translation": "ESV",
+   "refText": "Go therefore and make disciples of all nations, baptizing them in the name of the Father and of the Son and of the Holy Spirit,",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:08:45.853Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "Go therefore and make disciples of all nations baptizing them in the name of the father and of the son of the Holy Spirit",
+    "whisper": "Go therefore and make disciples of all nations baptizing them in the name of the Father and of the Son and of the Holy Spirit.",
+    "large": "Go therefore and make disciples of all nations, baptizing them in the name of the Father, and of the Son, and of the Holy Spirit."
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0,
+    "largeVerdict": "pass"
+   }
+  },
+  {
+   "id": "a076",
+   "ref": "Matthew 28:20",
+   "translation": "ESV",
+   "refText": "teaching them to observe all that I have commanded you. And behold, I am with you always, to the end of the age.”",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:08:55.09Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "Teaching them to observe all that I have commanded you and behold I am with you always to the end of the age",
+    "whisper": null,
+    "large": "teaching them to observe all that I have commanded you and behold I am with you always to the end of the age."
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0,
+    "largeVerdict": "pass"
+   }
+  },
+  {
+   "id": "a077",
+   "ref": "Matthew 5:11",
+   "translation": "ESV",
+   "refText": "“Blessed are you when others revile you and persecute you and utter all kinds of evil against you falsely on my account.",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:09:07.577Z",
+   "label": "false-miss",
+   "note": "Browser speech heard \"revalue\" for \"revile\" (and more); the larger model heard it correctly.",
+   "transcripts": {
+    "webspeech": "Blessed are you when others revalue and persecute you and other all kinds of evil against you false on my account",
+    "whisper": "Blessed are you, when others revile you, and persecute you, and utter all kinds of evil against you, false the online account.",
+    "large": "Blessed are you when others revile you and persecute you and utter all kinds of evil against you falsely on my account."
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "pass",
+    "largeVerdict": "pass"
+   },
+   "knownGap": {
+    "app": "The app recognizers still fail this recitation (3 error words); fixing it needs the close-miss checker with the larger model."
+   }
+  },
+  {
+   "id": "a078",
+   "ref": "Matthew 5:12",
+   "translation": "ESV",
+   "refText": "Rejoice and be glad, for your reward is great in heaven, for so they persecuted the prophets who were before you.",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:09:24.921Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "Rejoice and be glad for your reward is great in heaven for so they persecuted the profits were before you",
+    "whisper": "Rejoice and be glad for your reward is great in heaven for so they persecuted the prophets who are before you.",
+    "large": "Rejoice and be glad for your reward is great in heaven for so they persecuted the prophets who are before you."
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 1,
+    "largeVerdict": "fail"
+   }
+  },
+  {
+   "id": "a079",
+   "ref": "Galatians 2:20",
+   "translation": "ESV",
+   "refText": "I have been crucified with Christ. It is no longer I who live, but Christ who lives in me. And the life I now live in the flesh I live by faith in the Son of God, who loved me and gave himself for me.",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:09:43.701Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "I've been crucified with Christ is no longer I who live but Christ who lives in in the life I know live in the flesh I live by faith and the son who loved me and gave himself for me",
+    "whisper": "I've been crucified with Christ. It's no longer I who live, but Christ who lives in me. In the life I know live in the flesh, I live by faith in the Son of God who loved me and gave himself for me.",
+    "large": "I have been crucified with Christ, it is no longer I who live, but Christ who lives in me. In the life I now live in the flesh, I live by faith in the Son of God who loved me and gave himself for me."
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 4,
+    "largeVerdict": "fail"
+   }
+  },
+  {
+   "id": "a080",
+   "ref": "Romans 10:9",
+   "translation": "ESV",
+   "refText": "because, if you confess with your mouth that Jesus is Lord and believe in your heart that God raised him from the dead, you will be saved.",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:10:04.219Z",
+   "label": "real-slip",
+   "note": "Extra \"the\" before \"Lord\"/\"dead\" (a real slip).",
+   "transcripts": {
+    "webspeech": "Because if you confess with your mouth that Jesus is the Lord and believe in your heart that God raised him from the dead will be safe",
+    "whisper": "Because if you confess with your mouth that Jesus is the Lord and believe in your heart that God raised him from the dead, you will be sick.",
+    "large": "Because if you confess with your mouth that Jesus is the Lord and believe in your heart that God raised him from the dead, you will be saved."
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "largeVerdict": "fail",
+    "ops": [
+     {
+      "type": "extra",
+      "heard": "the"
+     }
+    ]
+   }
+  },
+  {
+   "id": "a081",
+   "ref": "1 Corinthians 10:31",
+   "translation": "ESV",
+   "refText": "So, whether you eat or drink, or whatever you do, do all to the glory of God.",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:10:22.056Z",
+   "label": "wrong-verse",
+   "note": "Recited Colossians 3:17 instead.",
+   "transcripts": {
+    "webspeech": "Whatever you do in order to do everything in the name of the Lord Jesus giving God the father through him",
+    "whisper": "And whatever you do, and we're indeed, do everything in the name of the Lord Jesus, giving thanks to God the Father through Him.",
+    "large": "And whatever you do in word or deed, do everything in the name of the Lord Jesus, giving thanks to God the Father through him."
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "largeVerdict": "fail",
+    "wrongVerse": "Colossians 3:17"
+   }
+  },
+  {
+   "id": "a082",
+   "ref": "Titus 2:11",
+   "translation": "ESV",
+   "refText": "For the grace of God has appeared, bringing salvation for all people,",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:10:52.427Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "For the grace of God has appeared bringing salvation for all people",
+    "whisper": null,
+    "large": "For the grace of God has appeared, bringing salvation for all people."
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0,
+    "largeVerdict": "pass"
+   }
+  },
+  {
+   "id": "a083",
+   "ref": "Titus 2:12",
+   "translation": "ESV",
+   "refText": "training us to renounce ungodliness and worldly passions, and to live self-controlled, upright, and godly lives in the present age,",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:11:05.192Z",
+   "label": "false-miss",
+   "note": "Both app recognizers garbled \"and to live ... in the present age\"; the larger model heard it correctly.",
+   "transcripts": {
+    "webspeech": "Training us to run out ungodliness and whirly passions in self controlled upright and godly lives in the presentation",
+    "whisper": "training us to renounce ungodliness and worldly passions into self-controlled upright and godly lives in the presentation.",
+    "large": "training us to renounce ungodliness and worldly passions, and to live self-controlled, upright, and godly lives in the present age."
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "pass",
+    "largeVerdict": "pass"
+   },
+   "knownGap": {
+    "app": "The app recognizers still fail this recitation (5 error words); fixing it needs the close-miss checker with the larger model."
+   }
+  },
+  {
+   "id": "a084",
+   "ref": "Titus 2:13",
+   "translation": "ESV",
+   "refText": "waiting for our blessed hope, the appearing of the glory of our great God and Savior Jesus Christ,",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:11:20.934Z",
+   "label": "false-miss",
+   "note": "Whisper base heard \"be appearing\" for \"the appearing\"; the larger model heard it correctly.",
+   "transcripts": {
+    "webspeech": "Waiting for our blessed hope be appearing of the glory of our great God save Jesus Christ",
+    "whisper": "Waiting for our blessed hope be appearing of the glory of our great God and Savior Jesus Christ.",
+    "large": "waiting for our blessed hope the appearing of the glory of our great God and Savior Jesus Christ"
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "pass",
+    "largeVerdict": "pass"
+   },
+   "knownGap": {
+    "app": "The app recognizers still fail this recitation (1 error words); fixing it needs the close-miss checker with the larger model."
+   }
+  },
+  {
+   "id": "a085",
+   "ref": "Titus 2:14",
+   "translation": "ESV",
+   "refText": "who gave himself for us to redeem us from all lawlessness and to purify for himself a people for his own possession who are zealous for good works.",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:11:47.395Z",
+   "label": "false-miss",
+   "note": "Whisper base dropped \"a people\"; the larger model heard it correctly.",
+   "transcripts": {
+    "webspeech": "Who gave him self for us to redeem us from all lawlessness and to purify for himself of people for his own possession for zealous for good works",
+    "whisper": "who gave himself for us to redeem us from all lawlessness and to purify for himself and for his own possession, who are zealous for good works.",
+    "large": "who gave himself for us to redeem us from all lawlessness and to purify for himself a people for his own possession who are zealous for good works."
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "pass",
+    "largeVerdict": "pass"
+   },
+   "knownGap": {
+    "app": "The app recognizers still fail this recitation (2 error words); fixing it needs the close-miss checker with the larger model."
+   }
+  },
+  {
+   "id": "a086",
+   "ref": "2 Corinthians 10:5",
+   "translation": "ESV",
+   "refText": "We destroy arguments and every lofty opinion raised against the knowledge of God, and take every thought captive to obey Christ,",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:12:04.952Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "We destroy arguments in every lot the opinion raised against the knowledge of God taking every thought tapped in and making it to a big crust",
+    "whisper": "We destroy arguments in every lofty opinion raised against the knowledge of God, taking every thought captive and making it to a big Christ.",
+    "large": "We destroy arguments and every lofty opinion raised against the knowledge of God, taking every thought captive and making it to obey Christ."
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 8,
+    "largeVerdict": "fail"
+   }
+  },
+  {
+   "id": "a087",
+   "ref": "Philemon 6",
+   "translation": "ESV",
+   "refText": "and I pray that the sharing of your faith may become effective for the full knowledge of every good thing that is in us for the sake of Christ.",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:12:21.803Z",
+   "label": "real-slip",
+   "note": "Left out \"and\" (a real slip).",
+   "transcripts": {
+    "webspeech": "I pray that the sharing of your faith may become effective for the full knowledge of every good thing that is in us for the sake of Christ",
+    "whisper": "I pray that the sharing of your faith may become effective for the full knowledge of every good thing that is in us for the sake of Christ.",
+    "large": "I pray that the sharing of your faith may become effective for the full knowledge of every good thing that is in us for the sake of Christ."
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "largeVerdict": "fail",
+    "ops": [
+     {
+      "type": "missed",
+      "target": "and"
+     }
+    ]
+   }
+  },
+  {
+   "id": "a088",
+   "ref": "John 8:31",
+   "translation": "ESV",
+   "refText": "So Jesus said to the Jews who had believed him, “If you abide in my word, you are truly my disciples,",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:12:35.538Z",
+   "label": "real-slip",
+   "note": "Said \"little children\" where the verse goes on \"If you abide in my word, you are truly my disciples\".",
+   "transcripts": {
+    "webspeech": "So Jesus said to the juice would believe him",
+    "whisper": "So Jesus said to the Jews who had believed him, little children",
+    "large": "So Jesus said to the Jews who had believed him, little children."
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "largeVerdict": "fail",
+    "ops": [
+     {
+      "type": "missed",
+      "target": "abide"
+     },
+     {
+      "type": "sub",
+      "heard": "little"
+     }
+    ]
+   }
+  },
+  {
+   "id": "a089",
+   "ref": "John 8:32",
+   "translation": "ESV",
+   "refText": "and you will know the truth, and the truth will set you free.”",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:12:46.967Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "And you will know the truth and the truth will set you free",
+    "whisper": null,
+    "large": "And you will know the truth, and the truth will set you free."
+   },
+   "recordedVerdict": "pass",
+   "expect": {
+    "verdict": "pass",
+    "errors": 0,
+    "largeVerdict": "pass"
+   }
+  },
+  {
+   "id": "a090",
+   "ref": "Isaiah 41:10",
+   "translation": "ESV",
+   "refText": "fear not, for I am with you; be not dismayed, for I am your God; I will strengthen you, I will help you, I will uphold you with my righteous right hand.",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:13:01.873Z",
+   "label": "false-miss",
+   "note": "Browser speech heard \"If you're not fry I'm with you\" for \"Fear not, for I am with you\"; the larger model heard it correctly.",
+   "transcripts": {
+    "webspeech": "If you're not fry I'm with you be not dismayed for your God I will strengthen you I will help you I will uphold you with my righteous right hand",
+    "whisper": "If you're not firm with you, be not dismayed from your God. I will strengthen you. I will help you. I will uphold you with my righteous right hand.",
+    "large": "Fear not, for I am with you. Be not dismayed, for I am your God. I will strengthen you. I will help you. I will uphold you with my righteous right hand."
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "pass",
+    "largeVerdict": "pass"
+   },
+   "knownGap": {
+    "app": "The app recognizers still fail this recitation (5 error words); fixing it needs the close-miss checker with the larger model."
+   }
+  },
+  {
+   "id": "a091",
+   "ref": "Acts 20:24",
+   "translation": "ESV",
+   "refText": "But I do not account my life of any value nor as precious to myself, if only I may finish my course and the ministry that I received from the Lord Jesus, to testify to the gospel of the grace of God.",
+   "mode": "endless",
+   "appVersion": "sm-v25.1",
+   "at": "2026-12-05T17:13:18.17Z",
+   "label": "snapshot",
+   "transcripts": {
+    "webspeech": "I've been crucified with Christ is no longer I have no not that",
+    "whisper": "I've been crucified with Christ. There's no longer I who have no no not that I've no",
+    "large": "I've been crucified with Christ. It is no longer I who live. No, no, no. Not that I have..."
+   },
+   "recordedVerdict": "fail",
+   "expect": {
+    "verdict": "fail",
+    "errors": 40,
+    "largeVerdict": "fail"
+   }
+  }
+ ]
+}

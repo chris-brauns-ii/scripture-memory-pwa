@@ -121,3 +121,6 @@ The first screen is a sign-in gate: nothing else (Today, Verses, Progress, Setti
 Data is per signed-in user. The first account to sign in on a device that already has verses or progress from an earlier version takes over that local data; it is then merged with any progress already in Supabase (last write wins per card). A new user on the same device starts from the 195-verse library. Sign out hides that user's data behind the gate but does not delete it. Settings shows the signed-in email and Sign out. Demo mode remains in Settings after sign-in.
 
 Once signed in, the app uploads every attempt and its audio clip, syncs card progress between devices, and reads the verse list from Supabase. Setup steps, schema and queries: [SUPABASE.md](SUPABASE.md). supabase-js is vendored (pinned 2.120.0 UMD, `vendor/`), so offline use and the service worker keep working.
+
+## Regression dashboard
+`npm run dashboard` opens a local web UI (http://localhost:4317) that runs the unit tests, the headless-Chrome e2e and a grading replay of recorded attempts, with live logs and run history. No install step. Details and Mac prerequisites: [`dashboard/README.md`](dashboard/README.md).

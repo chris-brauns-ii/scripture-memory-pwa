@@ -1,22 +1,87 @@
 /* store.js — localStorage persistence (falls back to memory if storage is blocked).
-   Real-mode cards/log and demo-mode cards/log are stored separately so testing never overwrites real progress. */
-(function (root) {
+   Real-mode cards/log and demo-mode cards/log are stored separately so testing never overwrites real progress.
+   After sm-v22, every user's data is stored under sm.u.<uid>.* . Un-keyed sm.cards / sm.log / … from earlier
+   versions are copied once, to the first account that signs in on this device. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(root);
+  else factory(root);
+})(typeof self !== 'undefined' ? self : this, function (root) {
   'use strict';
-  var K = {
-    cards: 'sm.cards', log: 'sm.log', settings: 'sm.settings',
-    demoCards: 'sm.demo.cards', demoLog: 'sm.demo.log',
-    endlessResume: 'sm.endless.resume', demoEndlessResume: 'sm.demo.endless.resume'
-  };
+
+  var LEGACY_FLAG = 'sm.legacy.migratedTo';
+  var LEGACY_ITEMS = [
+    { old: 'sm.cards', name: 'cards' },
+    { old: 'sm.log', name: 'log' },
+    { old: 'sm.settings', name: 'settings' },
+    { old: 'sm.endless.resume', name: 'endless.resume' },
+    { old: 'sm.demo.cards', name: 'demo.cards' },
+    { old: 'sm.demo.log', name: 'demo.log' },
+    { old: 'sm.demo.endless.resume', name: 'demo.endless.resume' },
+    { old: 'sm.debug.fallback', name: 'debug.fallback' },
+    { old: 'sm.cloud.meta', name: 'cloud.meta' },
+    { old: 'sm.cloud.sync', name: 'cloud.sync' }
+  ];
+
+  var currentUid = null;
   var mem = {};
-  function get(k, dflt) {
-    try { var s = localStorage.getItem(k); return s ? JSON.parse(s) : dflt; }
-    catch (e) { return mem[k] != null ? mem[k] : dflt; }
+
+  function userKey(uid, name) { return 'sm.u.' + uid + '.' + name; }
+  function k(name) { return currentUid ? userKey(currentUid, name) : null; }
+
+  function rawGet(key) {
+    if (!key) return null;
+    try { if (typeof localStorage !== 'undefined') return localStorage.getItem(key); } catch (e) {}
+    return mem[key] != null ? mem[key] : null;
   }
-  function set(k, v) {
-    mem[k] = v;
-    try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; }
+  function rawSet(key, str) {
+    if (!key) return false;
+    mem[key] = str;
+    try { if (typeof localStorage !== 'undefined') { localStorage.setItem(key, str); return true; } } catch (e) {}
+    return true;
   }
-  function keys(demo) { return demo ? { cards: K.demoCards, log: K.demoLog, endlessResume: K.demoEndlessResume } : { cards: K.cards, log: K.log, endlessResume: K.endlessResume }; }
+  function rawDel(key) {
+    delete mem[key];
+    try { if (typeof localStorage !== 'undefined') localStorage.removeItem(key); } catch (e) {}
+  }
+  function get(key, dflt) {
+    try { var s = rawGet(key); return s ? JSON.parse(s) : dflt; }
+    catch (e) { return dflt; }
+  }
+  function set(key, v) {
+    if (!key) return false;
+    return rawSet(key, JSON.stringify(v));
+  }
+
+  function hasLegacyValue(storageGet) {
+    return LEGACY_ITEMS.some(function (it) {
+      var s = storageGet(it.old);
+      return s != null && s !== '';
+    });
+  }
+
+  /**
+   * Copy un-keyed sm-v21 data to sm.u.<uid>.* once, for the first account that signs in on this device.
+   * storage is an optional { getItem, setItem } (used by unit tests). Does not delete the originals;
+   * later sign-ins see the flag and are left alone. Returns { adopted, owner, copied: [name] }.
+   */
+  function adoptLegacy(uid, storage) {
+    if (!uid) return { adopted: false, owner: null, copied: [] };
+    var getItem = storage && storage.getItem ? function (k) { return storage.getItem(k); } : rawGet;
+    var setItem = storage && storage.setItem ? function (k, v) { storage.setItem(k, v); } : rawSet;
+    var existing = getItem(LEGACY_FLAG);
+    if (existing) return { adopted: false, owner: existing, copied: [] };
+    var copied = [];
+    LEGACY_ITEMS.forEach(function (it) {
+      var s = getItem(it.old);
+      if (s == null || s === '') return;
+      var dest = userKey(uid, it.name);
+      if (getItem(dest) == null || getItem(dest) === '') setItem(dest, s);
+      copied.push(it.name);
+    });
+    setItem(LEGACY_FLAG, uid);
+    return { adopted: true, owner: uid, copied: copied };
+  }
+
   var DEFAULTS = {
     simMin: 0.6, lenMin: 0.75, lenMax: 1.25,       // block-phase loose grading
     silenceMs: 1500, lang: 'en-US',
@@ -30,23 +95,37 @@
     demoMode: false, sound: true,
     saveClips: true                                // debug log: keep a short audio clip of each spoken attempt
   };
-  root.Store = {
-    DEFAULTS: DEFAULTS,
-    loadCards: function (demo) { return get(keys(demo).cards, null); },
-    saveCards: function (c, demo) { var ok = set(keys(demo).cards, c); if (!demo && typeof root.Store.onCardsSaved === 'function') { try { root.Store.onCardsSaved(c); } catch (e) {} } return ok; },
-    loadLog: function (demo) { return get(keys(demo).log, []); },
-    saveLog: function (l, demo) { return set(keys(demo).log, l); },
-    loadEndlessResume: function (demo) { return get(keys(demo).endlessResume, null); },
-    saveEndlessResume: function (id, demo) { return set(keys(demo).endlessResume, id); },
-    loadSettings: function () { return Object.assign({}, DEFAULTS, get(K.settings, {})); },
-    saveSettings: function (s) { return set(K.settings, s); },
+
+  var Store = {
+    DEFAULTS: DEFAULTS, LEGACY_FLAG: LEGACY_FLAG, LEGACY_ITEMS: LEGACY_ITEMS,
+    userKey: userKey, adoptLegacy: adoptLegacy, hasLegacyValue: hasLegacyValue,
+    setUser: function (uid) { currentUid = uid || null; return currentUid; },
+    userId: function () { return currentUid; },
+    loadCards: function (demo) { var key = k(demo ? 'demo.cards' : 'cards'); return key ? get(key, null) : null; },
+    saveCards: function (c, demo) {
+      var key = k(demo ? 'demo.cards' : 'cards'); if (!key) return false;
+      var ok = set(key, c);
+      if (!demo && typeof Store.onCardsSaved === 'function') { try { Store.onCardsSaved(c); } catch (e) {} }
+      return ok;
+    },
+    loadLog: function (demo) { var key = k(demo ? 'demo.log' : 'log'); return key ? get(key, []) : []; },
+    saveLog: function (l, demo) { return set(k(demo ? 'demo.log' : 'log'), l); },
+    loadEndlessResume: function (demo) { var key = k(demo ? 'demo.endless.resume' : 'endless.resume'); return key ? get(key, null) : null; },
+    saveEndlessResume: function (id, demo) { return set(k(demo ? 'demo.endless.resume' : 'endless.resume'), id); },
+    loadSettings: function () { var key = k('settings'); return Object.assign({}, DEFAULTS, key ? get(key, {}) : {}); },
+    saveSettings: function (s) { return set(k('settings'), s); },
     clearAll: function () {
-      Object.keys(K).forEach(function (k) { try { localStorage.removeItem(K[k]); } catch (e) {} delete mem[K[k]]; });
-      try { localStorage.removeItem('sm.debug.fallback'); } catch (e) {}
-      ['sm.cloud.meta', 'sm.cloud.sync', 'sm.cloud.verses', 'sm.cloud.pending'].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} });
+      // Only this user's keys (and a leftover un-keyed debug fallback if we are mid-migration). Other users stay put.
+      if (currentUid) {
+        LEGACY_ITEMS.forEach(function (it) { rawDel(userKey(currentUid, it.name)); });
+      }
     },
     clearDemo: function () {
-      [K.demoCards, K.demoLog, K.demoEndlessResume].forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} delete mem[k]; });
+      if (!currentUid) return;
+      ['demo.cards', 'demo.log', 'demo.endless.resume'].forEach(function (n) { rawDel(userKey(currentUid, n)); });
     }
   };
-})(typeof self !== 'undefined' ? self : this);
+
+  root.Store = Store;
+  return Store;
+});

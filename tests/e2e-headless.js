@@ -43,8 +43,16 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
     };` });
   await send('Page.navigate', { url: URL_ }); await sleep(1500);
 
+  ok(await ev('!!document.querySelector("#cloud-email") && /Email me a link/.test(document.body.innerText) && !!document.querySelector("#cloud-paste")'), 'gate: email field, Email me a link, and paste-link field');
+  ok(await ev('document.getElementById("tabs").hidden === true && document.body.classList.contains("gated")'), 'gate: tab bar is hidden');
+  ok(await ev('window.__sm.state().gated === true && window.__sm.state().cards.length === 0'), 'gate: no session means no cards and no Today');
+  ok(await ev('!document.querySelector(".path") && !document.querySelector(".hero")'), 'gate: practice / Today UI is not reachable');
+
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: "window.__smTestUser = { uid: 'e2e-local', email: 'e2e@local' };" });
+  await send('Page.navigate', { url: URL_ }); await sleep(1500);
+
   const V = { 3: 'Do nothing from selfish ambition or conceit, but in humility count others more significant than yourselves.' };
-  ok(await ev('document.querySelectorAll("#tabs button").length') === 4, 'tabs rendered');
+  ok(await ev('document.querySelectorAll("#tabs button").length') === 4 && !(await ev('document.getElementById("tabs").hidden')), 'tabs rendered after test sign-in');
   ok(await ev('window.__sm.state().cards.length') === 195, '195 library verses loaded');
   ok(await ev('window.__sm.state().cards.every(c=>c.phase==="review")'), 'library cards start in long-term review, not New Verses');
   ok(await ev('!window.__sm.state().cards.some(c=>/^seed-phil2-/.test(c.id))'), 'placeholder Philippians seed ids are gone');
@@ -203,7 +211,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   await ev(`(()=>{const i=document.querySelectorAll("form input");i[0].value="Psalm 1:1";i[1].value="KJV";document.querySelector("form textarea").value="1 Blessed is the man [a] that walketh not";document.querySelector("form").dispatchEvent(new Event("submit",{cancelable:true}));})()`);
   const added = await ev('window.__sm.state().cards.find(c=>c.ref==="Psalm 1:1")');
   ok(added && added.text === 'Blessed is the man that walketh not' && added.phase === 'block', 'paste-your-own verse added & cleaned');
-  ok(await ev('JSON.parse(localStorage.getItem("sm.log")).length') > 10, 'log persisted to localStorage');
+  ok(await ev('JSON.parse(localStorage.getItem("sm.u.e2e-local.log")).length') > 10, 'log persisted to localStorage');
   if (await ev('!!document.querySelector("link[rel=manifest]")')) { const mf = await ev('fetch("manifest.json").then(r=>r.json()).then(j=>j.icons.length)'); ok(mf >= 3, 'manifest.json loads with icons'); }
   if (/^http:\/\/(127|localhost)/.test(URL_)) {
     // offline reload
@@ -427,7 +435,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
     const r0 = real[0];
     const need = ['id', 'ts', 'cardId', 'ref', 'translation', 'kind', 'stage', 'engine', 'refText', 'transcript', 'interim', 'score', 'thresholds', 'decision', 'overrides', 'hint', 'typed', 'durations', 'appVersion', 'userAgent', 'clip', 'session'];
     ok(need.every(k => k in r0), 'debug log: a record has every field (' + need.filter(k => !(k in r0)).join(',') + ' missing)');
-    ok(r0.appVersion === 'sm-v21' && /HeadlessChrome|Chrome/.test(r0.userAgent), 'debug log: app version and user agent are recorded');
+    ok(r0.appVersion === 'sm-v22' && /HeadlessChrome|Chrome/.test(r0.userAgent), 'debug log: app version and user agent are recorded');
     ok(r0.decision.pass === true && r0.thresholds.mode === 'strict' && r0.score.errors === 0 && r0.final && r0.final.pass === true && r0.committed === true, 'debug log: strict decision, thresholds, score and committed outcome recorded');
     ok(r0.interim.length >= 1 && r0.durations.listenMs > 0 && r0.durations.firstResultMs > 0 && r0.durations.timeToResultMs > 0, 'debug log: interim transcripts and listen / result timings recorded');
     ok(r0.clip.stored === true && r0.clip.bytes > 500 && /webm|mp4|ogg/.test(r0.clip.mime) && r0.clip.status === 'recorded', 'debug log: the fake mic clip is linked to the record (' + r0.clip.bytes + ' bytes, ' + r0.clip.mime + ')');
@@ -775,7 +783,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   }
 
   ok(await ev('document.fonts.ready.then(()=>document.fonts.check("16px Newsreader") && document.fonts.check("16px Vollkorn") && document.fonts.check("16px Hanken Grotesk"))'), 'self-hosted Newsreader, Vollkorn and Hanken Grotesk are loaded');
-  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v21"))'), 'service worker cache is sm-v21 (includes fonts)');
+  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v22"))'), 'service worker cache is sm-v22 (includes fonts)');
   ok(errors.length === 0, 'no JS errors/console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(fails ? `\n${fails} FAILED` : '\nAll e2e checks passed');
   ws.close(); ch.kill(); await sleep(300); try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}

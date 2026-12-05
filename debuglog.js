@@ -7,7 +7,7 @@
 })(typeof self !== 'undefined' ? self : this, function (root) {
   'use strict';
 
-  var DB_NAME = 'sm-debug', DB_VERSION = 1;
+  var DB_NAME = 'sm-debug', DB_VERSION = 1, dbName = DB_NAME, fallbackKey = 'sm.debug.fallback';
   var LIMITS = { days: 14, maxClips: 300, maxRecords: 3000 };
   var DAY_MS = 86400000;
 
@@ -153,13 +153,13 @@
     catch (e) { return { id: record && record.id, ts: record && record.ts, tsMs: record && record.tsMs, notes: ['record could not be cloned: ' + e] }; }
   }
   function fallbackLoad() {
-    try { var s = lsGet(FALLBACK_KEY); return s ? JSON.parse(s) : []; } catch (e) { return []; }
+    try { var s = lsGet(fallbackKey); return s ? JSON.parse(s) : []; } catch (e) { return []; }
   }
   function fallbackSave(recs) {
     var plan = planPrune(recs.map(function (r) { return { id: r.id, ts: r.tsMs || Date.parse(r.ts) || 0, hasClip: false }; }), Date.now());
     var drop = {}; plan.deleteRecords.forEach(function (id) { drop[id] = true; });
     recs = recs.filter(function (r) { return !drop[r.id]; });
-    return lsSet(FALLBACK_KEY, JSON.stringify(recs));
+    return lsSet(fallbackKey, JSON.stringify(recs));
   }
   function fallbackPut(record) {
     record = strip(record);
@@ -169,7 +169,7 @@
     fallbackSave(recs);
     return record;
   }
-  function fallbackClear() { lsDel(FALLBACK_KEY); }
+  function fallbackClear() { lsDel(fallbackKey); }
   function mergeRecords(idb, fb) {
     var by = {}, out = [];
     (idb || []).concat(fb || []).forEach(function (r) {
@@ -182,10 +182,49 @@
     return out;
   }
 
+  function resetDb() { dbP = null; queue = Promise.resolve(); }
+  /** Point the debug log at this user's store. Call after Store.setUser / adoptLegacy. */
+  function useUser(uid) {
+    var nextDb = uid ? 'sm-debug-' + uid : DB_NAME;
+    var nextFb = uid ? 'sm.u.' + uid + '.debug.fallback' : FALLBACK_KEY;
+    if (nextDb === dbName && nextFb === fallbackKey) return;
+    dbName = nextDb; fallbackKey = nextFb; resetDb();
+  }
+  /** If this user was the first to sign in, copy the un-keyed sm-debug IndexedDB into their db (fallback is already copied by Store.adoptLegacy). */
+  function adoptLegacyIfNeeded(uid) {
+    if (!uid || !supported()) return Promise.resolve({ copied: 0 });
+    var owner = null;
+    try { owner = localStorage.getItem((root.Store && root.Store.LEGACY_FLAG) || 'sm.legacy.migratedTo'); } catch (e) {}
+    if (owner && owner !== uid) return Promise.resolve({ copied: 0, owner: owner });
+    return new Promise(function (res) {
+      var q = root.indexedDB.open(DB_NAME, DB_VERSION);
+      q.onerror = function () { res({ copied: 0 }); };
+      q.onsuccess = function () {
+        var old = q.result;
+        if (!old.objectStoreNames.contains('attempts')) { old.close(); res({ copied: 0 }); return; }
+        var recsP = req(old.transaction('attempts').objectStore('attempts').getAll());
+        var clipsP = old.objectStoreNames.contains('clips') ? req(old.transaction('clips').objectStore('clips').getAll()) : Promise.resolve([]);
+        Promise.all([recsP, clipsP]).then(function (pair) {
+          old.close();
+          var recs = pair[0] || [], clips = pair[1] || [];
+          if (!recs.length && !clips.length) { res({ copied: 0 }); return; }
+          useUser(uid);
+          return openDb().then(function (db) {
+            var tx = db.transaction(['attempts', 'clips'], 'readwrite');
+            var a = tx.objectStore('attempts'), c = tx.objectStore('clips');
+            recs.forEach(function (r) { a.put(r); });
+            clips.forEach(function (x) { c.put(x); });
+            return txDone(tx).then(function () { res({ copied: recs.length, clips: clips.length }); });
+          });
+        }).catch(function () { try { old.close(); } catch (e) {} res({ copied: 0 }); });
+      };
+    });
+  }
+
   function openDb() {
     if (dbP) return dbP;
     dbP = new Promise(function (res, rej) {
-      var q = root.indexedDB.open(DB_NAME, DB_VERSION);
+      var q = root.indexedDB.open(dbName, DB_VERSION);
       q.onupgradeneeded = function () {
         var db = q.result;
         if (!db.objectStoreNames.contains('attempts')) db.createObjectStore('attempts', { keyPath: 'id' }).createIndex('ts', 'tsMs');
@@ -394,7 +433,7 @@
 
   return {
     LIMITS: LIMITS, FALLBACK_KEY: FALLBACK_KEY, supported: supported, add: add, update: update, prune: prune, stats: stats, clear: clearAll, buildExport: buildExport,
-    lastError: lastError, listRecords: listRecords, getClip: getClip,
+    lastError: lastError, listRecords: listRecords, getClip: getClip, useUser: useUser, adoptLegacyIfNeeded: adoptLegacyIfNeeded,
     // pure helpers (unit-tested)
     crc32: crc32, buildZip: buildZip, readZip: readZip, toCsv: toCsv, CSV_COLS: CSV_COLS, planPrune: planPrune, clipFileName: clipFileName, extFor: extFor,
     fallbackLoad: fallbackLoad, fallbackPut: fallbackPut, fallbackClear: fallbackClear, resultsToCsv: resultsToCsv

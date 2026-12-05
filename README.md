@@ -114,6 +114,10 @@ Settings → Debug log: attempt / clip counts and storage, the "Save audio clips
 - **Clip capture** is only paused on a real recorder or audio-capture error, or after 3 loud no-result listens in a row.
 
 
-## Cloud sync (sm-v20, optional)
+## Sign-in and cloud sync (sm-v22)
 
-Settings > Sync & backup signs in with an emailed link: long-press the link in Mail, copy it, and paste it into the app (tapping it would open the browser, not the home-screen app). A 6-digit code still works if the email includes one. Signed in, the app uploads every attempt and its audio clip, syncs card progress between devices (last write wins per card) and reads the verse list from Supabase. Signed out or offline it behaves exactly as before. Setup steps, schema and queries: [SUPABASE.md](SUPABASE.md). supabase-js is vendored (pinned 2.120.0 UMD, `vendor/`), so offline use and the service worker keep working.
+The first screen is a sign-in gate: nothing else (Today, Verses, Progress, Settings, practice) is reachable without a session. Enter your email, tap **Email me a link**, then long-press the link in Mail, copy it, and paste it into the app (tapping it would open the browser, not the home-screen app). A 6-digit code still works if the email includes one. The session is kept in the app (refresh token) and works offline from that cached session. You are only signed out if you tap Sign out, or if the server rejects the session. A network error never kicks you out.
+
+Data is per signed-in user. The first account to sign in on a device that already has verses or progress from an earlier version takes over that local data; it is then merged with any progress already in Supabase (last write wins per card). A new user on the same device starts from the 195-verse library. Sign out hides that user's data behind the gate but does not delete it. Settings shows the signed-in email and Sign out. Demo mode remains in Settings after sign-in.
+
+Once signed in, the app uploads every attempt and its audio clip, syncs card progress between devices, and reads the verse list from Supabase. Setup steps, schema and queries: [SUPABASE.md](SUPABASE.md). supabase-js is vendored (pinned 2.120.0 UMD, `vendor/`), so offline use and the service worker keep working.

@@ -4,8 +4,10 @@
   var G = Grading, S = Scheduler;
 
   // ---------- state ----------
-  var settings = Store.loadSettings();
+  // settings/cards/log are filled in boot() once we know who is signed in. Until then the sign-in gate is shown.
+  var settings = Object.assign({}, Store.DEFAULTS);
   function isDemo() { return !!settings.demoMode; }
+  function signedIn() { return !!(window.Cloud && Cloud.state().status === 'signedIn' && Cloud.state().uid); }
   function today() { return S.today(isDemo() ? (settings.demoDayOffset || 0) : (settings.dayOffset || 0)); }
   function schedCfg() {
     return Object.assign({}, S.CFG, {
@@ -21,22 +23,29 @@
   }
   // Cloud sync (cloud.js) is optional; changes the app makes by itself (library import, day roll-over) must not look like progress edits.
   function quietly(fn) { return window.Cloud ? window.Cloud.quiet(fn) : fn(); }
-  var cards = Store.loadCards(isDemo());
-  var log = Store.loadLog(isDemo());
-  if (isDemo() && (!cards || !cards.length || settings.demoSeedVersion !== S.DEMO_SEED_VERSION)) {
-    cards = S.demoSpread(window.SEED_VERSES, today(), schedCfg());
-    Store.saveCards(cards, true);
-    settings.demoSeedVersion = S.DEMO_SEED_VERSION;
-    Store.saveSettings(settings);
-  } else if (!isDemo()) {
-    var imported = applyLibraryImport(cards, today());
-    if (!cards || !cards.length || imported.changed) {
-      cards = imported.cards;
-      quietly(function () { Store.saveCards(cards, false); });
-    }
-  }
+  var cards = [];
+  var log = [];
   var tab = 'study';
   var view = document.getElementById('view');
+  var gated = false;
+
+  function hydrateDeck() {
+    settings = Store.loadSettings();
+    cards = Store.loadCards(isDemo());
+    log = Store.loadLog(isDemo());
+    if (isDemo() && (!cards || !cards.length || settings.demoSeedVersion !== S.DEMO_SEED_VERSION)) {
+      cards = S.demoSpread(window.SEED_VERSES, today(), schedCfg());
+      Store.saveCards(cards, true);
+      settings.demoSeedVersion = S.DEMO_SEED_VERSION;
+      Store.saveSettings(settings);
+    } else if (!isDemo()) {
+      var imported = applyLibraryImport(cards, today());
+      if (!cards || !cards.length || imported.changed) {
+        cards = imported.cards;
+        quietly(function () { Store.saveCards(cards, false); });
+      }
+    }
+  }
 
   function saveCards() { Store.saveCards(cards, isDemo()); }
   function saveLog() { Store.saveLog(log, isDemo()); }
@@ -44,7 +53,7 @@
   // ---------- debug log (on-device, IndexedDB) ----------
   // One record per recite attempt, written at the same moments the existing results log is. Recording never touches grading,
   // scheduling or the UI: every write is asynchronous, queued and failure-tolerant.
-  var APP_VERSION = 'sm-v21';
+  var APP_VERSION = 'sm-v22';
   var SESSION_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   var VOICE_RMS = 0.02;
   var clipState = { off: false, reason: '', suspects: 0 };   // off: a recorder failure turned clip capture off for this session
@@ -1443,7 +1452,7 @@
       box.appendChild(h('p', { class: 'dim small' }, 'Attempts and their recordings upload automatically, your card progress follows you between devices, and the verse list comes from your Supabase table.'));
       box.appendChild(h('div', { class: 'actions row' },
         h('button', { class: 'btn primary', id: 'cloud-sync', onclick: function () { C.syncNow(); } }, 'Sync now'),
-        h('button', { class: 'btn', id: 'cloud-signout', onclick: function () { if (confirm('Sign out on this device? Your verses and progress stay here.')) C.signOut(); } }, 'Sign out')));
+        h('button', { class: 'btn', id: 'cloud-signout', onclick: function () { if (confirm('Sign out on this device? Your verses and progress stay here, and you will need to sign in again to see them.')) C.signOut(); } }, 'Sign out')));
     } else if (s.status === 'codeSent' && s.pendingEmail) {
       box.appendChild(h('p', { class: 'cloud-who' }, 'A sign-in link was sent to ', h('b', null, s.pendingEmail), '.'));
       var paste = h('textarea', { id: 'cloud-paste', rows: '3', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'https://…/auth/v1/verify?token=…', 'aria-label': 'Paste the sign-in link', value: keepPaste });
@@ -1458,7 +1467,7 @@
         h('button', { class: 'btn', id: 'cloud-resend', disabled: s.busy, onclick: function () { C.sendCode(s.pendingEmail); } }, 'Send a new link'),
         h('button', { class: 'btn', id: 'cloud-cancel', onclick: function () { C.cancelCode(); } }, 'Use a different email')));
     } else {
-      box.appendChild(h('p', { class: 'dim small' }, 'Optional. Sign in to back up every attempt and recording, keep your progress in step across your phone and Mac, and load your verses from your Supabase table. Without signing in, everything works on this device exactly as before.'));
+      box.appendChild(h('p', { class: 'dim small' }, 'Enter your email and we\'ll send a sign-in link. Then long-press the link in Mail, copy it, and paste it below. Don\'t tap the link: it opens your browser, not this app.'));
       var em = h('input', { type: 'email', id: 'cloud-email', inputmode: 'email', autocomplete: 'email', autocapitalize: 'none', spellcheck: 'false', placeholder: 'you@example.com', 'aria-label': 'Email address', value: keepEmail });
       var paste0 = h('textarea', { id: 'cloud-paste', rows: '3', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'https://…/auth/v1/verify?token=…', 'aria-label': 'Paste the sign-in link', value: keepPaste });
       var send = function () { C.sendCode(em.value); };
@@ -1471,6 +1480,66 @@
       box.appendChild(h('div', { class: 'actions row' }, h('button', { class: 'btn', id: 'cloud-verify', disabled: s.busy, onclick: goPaste }, s.busy ? 'Checking…' : 'Sign in with the link')));
     }
     box.appendChild(msg);
+  }
+
+
+  function renderGate() {
+    gated = true;
+    document.body.classList.add('gated');
+    var tabs = document.getElementById('tabs');
+    if (tabs) tabs.hidden = true;
+    var flag = document.getElementById('demoflag');
+    if (flag) flag.hidden = true;
+    clear(view);
+    var box = h('div', { id: 'cloudbox', class: 'gate-form' });
+    view.appendChild(h('div', { class: 'gate' },
+      h('h1', { class: 'page-title gate-title' }, 'Scripture Memory'),
+      h('p', { class: 'gate-lead' }, 'Sign in to open your verses and progress on this device.'),
+      box
+    ));
+    renderCloud(box);
+    if (cloudOff) cloudOff();
+    cloudOff = window.Cloud ? window.Cloud.onChange(function () {
+      if (Cloud.state().status === 'signedIn' && Cloud.state().uid) { enterSession(); return; }
+      if (document.body.contains(box)) renderCloud(box);
+    }) : null;
+  }
+  function enterSession() {
+    var uid = Cloud.state().uid;
+    if (!uid || !gated) return;
+    try { Store.setUser(uid); Store.adoptLegacy(uid); } catch (e) {}
+    var started = false;
+    function start() {
+      if (started || !gated) return;
+      started = true;
+      if (window.DebugLog && DebugLog.useUser) { try { DebugLog.useUser(uid); } catch (e) {} }
+      hydrateDeck();
+      gated = false;
+      document.body.classList.remove('gated');
+      var tabsEl = document.getElementById('tabs');
+      if (tabsEl) tabsEl.hidden = false;
+      if (cloudOff) { cloudOff(); cloudOff = null; }
+      try { DebugLog.prune(); } catch (e) {}
+      setTab();
+      if (window.Cloud) {
+        window.Cloud.attach({
+          today: today,
+          getCards: function () { return isDemo() ? null : cards; },
+          setCards: function (next) { if (isDemo()) return; cards = next; Store.saveCards(cards, false); },
+          changed: function () { if (tab !== 'settings' && study.mode === 'idle' && !study.result) setTab(); }
+        });
+        window.Cloud.onChange(function (s) { if (s.status !== 'signedIn') location.reload(); });
+      }
+    }
+    if (window.DebugLog && DebugLog.useUser) {
+      try { DebugLog.useUser(uid); } catch (e) {}
+      if (DebugLog.adoptLegacyIfNeeded) {
+        var fallback = setTimeout(start, 4000);
+        DebugLog.adoptLegacyIfNeeded(uid).then(function () { clearTimeout(fallback); start(); }, function () { clearTimeout(fallback); start(); });
+        return;
+      }
+    }
+    start();
   }
 
   function renderSettings() {
@@ -1604,6 +1673,7 @@
 
   // ---------- tabs ----------
   function setTab() {
+    if (!signedIn()) { renderGate(); return; }
     Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) { var on = b.getAttribute('data-tab') === tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     if (tab !== 'study') {
       if (study.sess) { study.sess.cancel(); study.sess = null; if (study.mode === 'listening') study.mode = 'idle'; }
@@ -1644,7 +1714,7 @@
   // test hook (harmless): lets headless tests drive the app without a microphone
   window.__sm = {
     gradeAttempt: function (t) { return gradeAttempt(t, 'typed'); },
-    state: function () { return { cards: cards, log: log, study: study, settings: settings, demo: isDemo() }; },
+    state: function () { return { cards: cards, log: log, study: study, settings: settings, demo: isDemo(), gated: !signedIn(), uid: Store.userId && Store.userId() }; },
     // 'study' opens the focused recite session for the current card; goToday() shows the Today screen instead
     setTab: function (t) { tab = t; if (t === 'study') study.inSession = true; setTab(); },
     goToday: function () { if (study.endless) { bookmarkEndless(study.cardId, !!study.result); study.endless = false; study.endlessSeen = []; study.cardId = null; } tab = 'study'; study.inSession = false; study.mode = 'idle'; study.result = null; setTab(); },
@@ -1659,14 +1729,28 @@
       exportDebug: function () { var m = document.createElement('p'), r = document.createElement('div'); return exportDebug(m, r).then(function () { return m.textContent; }); }
     }
   };
-  DebugLog.prune();
-  setTab();
-  if (window.Cloud) window.Cloud.attach({
-    today: today,
-    getCards: function () { return isDemo() ? null : cards; },
-    setCards: function (next) { if (isDemo()) return; cards = next; Store.saveCards(cards, false); },
-    changed: function () { if (tab !== 'settings' && study.mode === 'idle' && !study.result) setTab(); }
-  });
-  // Warm the grading model shortly after launch so the first Review attempt does not wait on a download.
-  if (!window.__smNoPreload) setTimeout(function () { try { preloadGradingModel(false); } catch (e) {} }, 4000);
+  if (signedIn()) {
+    Store.setUser(Cloud.state().uid);
+    Store.adoptLegacy(Cloud.state().uid);
+    if (window.DebugLog && DebugLog.useUser) DebugLog.useUser(Cloud.state().uid);
+    hydrateDeck();
+    gated = false;
+    document.body.classList.remove('gated');
+    var tabsEl = document.getElementById('tabs');
+    if (tabsEl) tabsEl.hidden = false;
+    DebugLog.prune();
+    setTab();
+    if (window.Cloud) {
+      window.Cloud.attach({
+        today: today,
+        getCards: function () { return isDemo() ? null : cards; },
+        setCards: function (next) { if (isDemo()) return; cards = next; Store.saveCards(cards, false); },
+        changed: function () { if (tab !== 'settings' && study.mode === 'idle' && !study.result) setTab(); }
+      });
+      window.Cloud.onChange(function (s) { if (s.status !== 'signedIn') location.reload(); });
+    }
+    if (!window.__smNoPreload) setTimeout(function () { try { preloadGradingModel(false); } catch (e) {} }, 4000);
+  } else {
+    renderGate();
+  }
 })();

@@ -1,4 +1,4 @@
-# Supabase backend (sm-v20)
+# Supabase backend (sm-v22)
 
 Project `jlljeasdgilcuikwrjfx` · `https://jlljeasdgilcuikwrjfx.supabase.co`. The app ships only the **publishable** key (safe in the browser; row-level security does the guarding). Never put the service_role key in this repo.
 
@@ -15,7 +15,7 @@ The Site URL and redirect URLs are already set:
 
 The home-screen app has its own storage, separate from Safari. Tapping the email link would sign in Safari, not the app.
 
-1. Open the app (relaunch it once if it is still on an older version) and go to Settings > Sync & backup.
+1. Open the app (relaunch it once if it is still on an older version). The first screen is sign-in; nothing else is available until you are signed in. The first time you sign in on a device that already had verses or progress, that progress is kept and assigned to your account.
 2. Enter your email and tap **Email me a link**.
 3. Open the email in Mail. Long-press the sign-in link, copy it, and return to the app. Do not tap the link.
 4. Paste it into **Paste the sign-in link** and tap **Sign in**.
@@ -63,7 +63,8 @@ create policy "card_state update own" on public.card_state for update to authent
 
 ## How sync behaves
 
-* **Signed out / offline**: the app is unchanged. Nothing leaves the device. Sign-in is a pasted email link (or a 6-digit code if the email includes one).
+* **Signed out**: the app shows only the sign-in screen. Local data for that user stays on the device but is hidden until they sign in again. Sign-in is a pasted email link (or a 6-digit code if the email includes one).
+* **Offline**: a cached session stays signed in. Sync resumes when the network is back. A failed refresh caused by the network does not sign you out.
 * **Attempts**: once an attempt record is 90 seconds old (so word overrides have settled) it is uploaded: clip first (`attempt-audio/<uid>/<uuid>.<ext>`), then the row (`ON CONFLICT DO NOTHING`). The row id is derived from the user id and the on-device record id, so a retry can never duplicate. Failures retry with 30 s, 60 s, ... (max 1 h) backoff; the queue survives restarts. Attempts recorded before first sign-in are backfilled. Demo-mode attempts never upload. Attempts on custom cards (not in `public.verses`) upload with `verse_id` null.
 * **Progress**: each card has a last-changed time kept on the device; on every sync the newer side wins per card (ties go to the server). A never-touched library card is not uploaded. A new device downloads progress it does not have. Deleting a custom card is synced as a tombstone.
 * **Verses**: when signed in the app reads `public.verses` (cached on the device, bundled `library-verses.js` is the offline fallback). Add or fix a verse with SQL and every signed-in device picks it up on its next sync; schedule and history are never touched. A verse with id `lib-foo` that already exists on the device is updated in place (ref, text, translation, notes, card number).

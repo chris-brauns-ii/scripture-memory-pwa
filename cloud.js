@@ -40,11 +40,12 @@
     } catch (e) {}
   })();
 
-  // ---------- meta + queue state ----------
-  function loadMeta() { return lsGet(K.meta) || { init: false, cards: {} }; }
-  function saveMeta(m) { lsSet(K.meta, m); }
-  function loadQ(uid) { var q = lsGet(K.sync); return q && q.uid === uid ? q : { uid: uid, synced: {}, retry: {} }; }
-  function saveQ(q) { lsSet(K.sync, q); }
+  // ---------- meta + queue state (per signed-in user) ----------
+  function userKey(name) { return st.uid ? 'sm.u.' + st.uid + '.' + name : null; }
+  function loadMeta() { var k = userKey('cloud.meta'); return (k && lsGet(k)) || { init: false, cards: {} }; }
+  function saveMeta(m) { var k = userKey('cloud.meta'); if (k) lsSet(k, m); }
+  function loadQ(uid) { var k = uid ? 'sm.u.' + uid + '.cloud.sync' : null, q = k && lsGet(k); return q && q.uid === uid ? q : { uid: uid, synced: {}, retry: {} }; }
+  function saveQ(q) { if (q && q.uid) lsSet('sm.u.' + q.uid + '.cloud.sync', q); }
 
   function onCardsSaved(cards) {
     var m = loadMeta();
@@ -64,19 +65,45 @@
   }
 
   // ---------- auth ----------
+  var explicitSignOut = false;
+  function peekStoredSession() {
+    var who = lsGet(K.who), raw = false;
+    try { raw = !!localStorage.getItem(K.auth); } catch (e) {}
+    if (who && who.uid && raw) {
+      st.status = 'signedIn'; st.email = who.email; st.uid = who.uid; st.offlineSession = true;
+      return true;
+    }
+    return false;
+  }
+  function isRetryableAuth(err) {
+    var m = String((err && (err.message || err.error_description)) || err || '');
+    var c = err && (err.code || err.name || err.status || err.statusCode);
+    if (!navigator.onLine) return true;
+    if (c === 'AuthRetryableFetchError' || /failed to fetch|networkerror|load failed|timeout|temporar|503|429/i.test(m) || c === 0) return true;
+    return false;
+  }
   function onSession(session, event) {
     sess = session || null;
     if (session && session.user) {
       var firstTime = st.uid !== session.user.id || firstSyncFor !== session.user.id;
+      explicitSignOut = false;
       lsSet(K.who, { uid: session.user.id, email: session.user.email });
       lsDel(K.pending);
       setState({ status: 'signedIn', email: session.user.email, uid: session.user.id, pendingEmail: null, offlineSession: false, error: null, msg: event === 'SIGNED_IN' && firstTime ? 'Signed in.' : st.msg });
       if (firstTime) { firstSyncFor = session.user.id; syncNow({ cards: true, verses: true, attempts: true, force: true }); }
+    } else if (explicitSignOut) {
+      setState({ status: 'signedOut', email: null, uid: null, offlineSession: false });
     } else {
       var who = lsGet(K.who), raw = false;
       try { raw = !!localStorage.getItem(K.auth); } catch (e) {}
-      if (who && raw && event !== 'SIGNED_OUT') {
-        // a stored session we could not refresh right now (offline): stay "signed in", sync resumes when it can
+      // Keep a cached session through network trouble. Only drop it when the user signs out
+      // or the server has definitively rejected the refresh token (storage already cleared, and we're online).
+      if (who && who.uid && (raw || !navigator.onLine || event !== 'SIGNED_OUT')) {
+        setState({ status: 'signedIn', email: who.email, uid: who.uid, offlineSession: !raw || !navigator.onLine });
+      } else if (event === 'SIGNED_OUT' && who && who.uid && !raw && navigator.onLine) {
+        lsDel(K.who);
+        setState({ status: st.pendingEmail ? 'codeSent' : 'signedOut', email: null, uid: null, offlineSession: false });
+      } else if (who && who.uid) {
         setState({ status: 'signedIn', email: who.email, uid: who.uid, offlineSession: true });
       } else {
         setState({ status: st.pendingEmail ? 'codeSent' : 'signedOut', email: null, uid: null, offlineSession: false });
@@ -84,12 +111,19 @@
     }
   }
   function init() {
-    var pend = lsGet(K.pending);
-    if (pend && pend.email && Date.now() - pend.at < 30 * 60 * 1000) { st.pendingEmail = pend.email; st.status = 'codeSent'; lastSentAt = pend.at; }
-    if (typeof window.supabase === 'undefined' || !window.supabase.createClient) { st.available = false; return; }
+    var test = typeof window !== 'undefined' && window.__smTestUser;
+    if (test && test.uid) {
+      st.available = true; st.status = 'signedIn'; st.uid = test.uid; st.email = test.email || 'test@local'; st.testUser = true;
+    } else {
+      var pend = lsGet(K.pending);
+      if (pend && pend.email && Date.now() - pend.at < 30 * 60 * 1000) { st.pendingEmail = pend.email; st.status = 'codeSent'; lastSentAt = pend.at; }
+      peekStoredSession();
+    }
+    if (typeof window.supabase === 'undefined' || !window.supabase.createClient) { if (!st.testUser) st.available = false; return; }
     try {
       sb = window.supabase.createClient(URL, KEY, { auth: { storageKey: K.auth, persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' } });
       st.available = true;
+      if (st.testUser) return;
       sb.auth.onAuthStateChange(function (event, session) { setTimeout(function () { onSession(session, event); }, 0); });
       var h = String(location.hash || '');
       if (/error_description=/.test(h)) {
@@ -168,6 +202,7 @@
     }
   }
   async function signOut() {
+    explicitSignOut = true;
     clearTimeout(timers.cards);
     try { if (sb) await sb.auth.signOut({ scope: 'local' }); } catch (e) {}
     lsDel(K.who); sess = null; firstSyncFor = null;
@@ -258,7 +293,7 @@
   }
   function syncNow(opts) {
     opts = opts || { cards: true, verses: true, attempts: true };
-    if (!sb || st.status !== 'signedIn') return Promise.resolve();
+    if (st.testUser || !sb || st.status !== 'signedIn') return Promise.resolve();
     if (running) { again = Object.assign(again || {}, opts); return running; }
     running = (async function () {
       setState({ syncing: true });

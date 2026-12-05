@@ -1178,3 +1178,11 @@ body.in-session #view { padding: 0; }
 .srow input[type="email"], .srow input[type="text"] { min-width: 0; width: 100%; grid-column: 1 / -1; }
 
 .srow textarea { min-width: 0; width: 100%; grid-column: 1 / -1; min-height: 4.5em; resize: vertical; }
+
+/* sm-v22: sign-in is the first screen until a session exists */
+body.gated #tabs,
+body.gated .demo-flag { display: none !important; }
+.gate { max-width: 28rem; margin: 0 auto; padding: var(--space-xl) var(--space-md) var(--space-3xl); }
+.gate-title { margin: 0 0 var(--space-sm); }
+.gate-lead { color: var(--color-ink-2); margin: 0 0 var(--space-lg); line-height: 1.45; }
+.gate-form { margin-top: var(--space-sm); }

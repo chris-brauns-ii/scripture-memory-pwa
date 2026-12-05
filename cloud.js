@@ -25,6 +25,11 @@
     if (!navigator.onLine || /failed to fetch|networkerror|load failed/i.test(m)) return 'You are offline or the server cannot be reached.';
     if (c === 'over_email_send_rate_limit' || /rate limit|too many|after \d+ seconds/i.test(m)) return 'Too many emails requested. Wait a minute and try again.';
     if (c === 'otp_expired' || /expired|invalid/i.test(m) && /token|otp|code/i.test(m)) return 'That code is wrong or has expired. Request a new one.';
+    if (c === 'invalid_credentials' || /invalid login credentials/i.test(m)) return 'That email and password do not match. Check them, or use an email link below.';
+    if (c === 'over_request_rate_limit' || /request rate limit/i.test(m)) return 'Too many attempts. Wait a minute and try again.';
+    if (c === 'same_password' || /should be different from the old password/i.test(m)) return 'That is already your password. Pick a different one.';
+    if (c === 'weak_password' || /password should be|weak password/i.test(m)) return 'That password is too weak. Use at least 8 characters.';
+    if (c === 'email_not_confirmed' || /email not confirmed/i.test(m)) return 'This email has not been confirmed yet. Use an email link once, then you can use a password.';
     if (/signups? not allowed|signup is disabled/i.test(m)) return 'This email is not registered here.';
     return m;
   }
@@ -159,6 +164,36 @@
       if (r.data && r.data.session) onSession(r.data.session, 'SIGNED_IN');
       setState({ busy: false });
     } catch (e) { setState({ busy: false, error: errText(e) }); }
+  }
+  /** Email + password sign-in. No email is sent, so the mailer's rate limit does not apply. */
+  async function signInPassword(email, password) {
+    email = String(email || '').trim().toLowerCase();
+    password = String(password == null ? '' : password);
+    if (!sb) return setState({ error: 'Sync is not available in this browser.' });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return setState({ error: 'Enter a valid email address.', msg: '' });
+    if (!password) return setState({ error: 'Enter your password.', msg: '' });
+    setState({ busy: true, error: null, msg: '' });
+    try {
+      var r = await sb.auth.signInWithPassword({ email: email, password: password });
+      if (r.error) throw r.error;
+      if (r.data && r.data.session) onSession(r.data.session, 'SIGNED_IN');
+      setState({ busy: false });
+    } catch (e) { setState({ busy: false, error: errText(e) }); }
+  }
+  /** Set or change the signed-in account's password (updateUser). Returns true on success. */
+  async function changePassword(password, repeat) {
+    password = String(password == null ? '' : password);
+    if (!sb || st.status !== 'signedIn') { setState({ error: 'Sign in first.', msg: '' }); return false; }
+    if (st.testUser) { setState({ error: 'Not available in test mode.', msg: '' }); return false; }
+    if (password.length < 8) { setState({ error: 'Use at least 8 characters.', msg: '' }); return false; }
+    if (repeat != null && password !== String(repeat)) { setState({ error: 'The two passwords do not match.', msg: '' }); return false; }
+    setState({ busy: true, error: null, msg: '' });
+    try {
+      var r = await sb.auth.updateUser({ password: password });
+      if (r.error) throw r.error;
+      setState({ busy: false, error: null, msg: 'Password changed. You can use it to sign in on any device.' });
+      return true;
+    } catch (e) { setState({ busy: false, error: errText(e) }); return false; }
   }
   function cancelCode() { lsDel(K.pending); setState({ pendingEmail: null, status: 'signedOut', error: null, msg: '' }); }
   async function verifyTypes(tokenHash, type) {
@@ -331,7 +366,7 @@
   var Cloud = window.Cloud = {
     state: function () { return Object.assign({}, st); },
     onChange: function (f) { listeners.push(f); return function () { listeners = listeners.filter(function (x) { return x !== f; }); }; },
-    attach: attach, quiet: quiet, sendCode: sendCode, verifyCode: verifyCode, pasteLink: pasteLink, cancelCode: cancelCode, signOut: signOut, syncNow: function () { return syncNow({ cards: true, verses: true, attempts: true, force: true }); },
+    attach: attach, quiet: quiet, sendCode: sendCode, signInPassword: signInPassword, changePassword: changePassword, verifyCode: verifyCode, pasteLink: pasteLink, cancelCode: cancelCode, signOut: signOut, syncNow: function () { return syncNow({ cards: true, verses: true, attempts: true, force: true }); },
     SITE: SITE, URL: URL,
     // test/diagnostic hooks (not used by the UI): a password sign-in for a throw-away test user, and the raw client
     _dev: {

@@ -1218,7 +1218,10 @@ body.in-session #view { padding: 0; }
 .cloud-who { margin: var(--space-sm) 0 0; overflow-wrap: anywhere; }
 .cloud-msg { margin: var(--space-sm) 0 0; min-height: 1.4em; }
 .cloud-msg.err { color: var(--color-error); font-size: var(--text-sm); }
-.srow input[type="email"], .srow input[type="text"] { min-width: 0; width: 100%; grid-column: 1 / -1; }
+.srow input[type="email"], .srow input[type="text"], .srow input[type="password"] { min-width: 0; width: 100%; grid-column: 1 / -1; }
+.pwbox, .linkbox { margin-top: var(--space-md); padding-top: var(--space-sm); border-top: 1px solid var(--color-rule); }
+.pwtitle { margin: 0 0 var(--space-xs); font-family: var(--font-display, inherit); font-size: var(--text-base); }
+.pwform .srow:first-child { border-top: 0; }
 
 .srow textarea { min-width: 0; width: 100%; grid-column: 1 / -1; min-height: 4.5em; resize: vertical; }
 

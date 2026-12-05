@@ -1234,7 +1234,10 @@ body.in-session #view { padding: 0; }
 .cloud-who { margin: var(--space-sm) 0 0; overflow-wrap: anywhere; }
 .cloud-msg { margin: var(--space-sm) 0 0; min-height: 1.4em; }
 .cloud-msg.err { color: var(--color-error); font-size: var(--text-sm); }
-.srow input[type="email"], .srow input[type="text"] { min-width: 0; width: 100%; grid-column: 1 / -1; }
+.srow input[type="email"], .srow input[type="text"], .srow input[type="password"] { min-width: 0; width: 100%; grid-column: 1 / -1; }
+.pwbox, .linkbox { margin-top: var(--space-md); padding-top: var(--space-sm); border-top: 1px solid var(--color-rule); }
+.pwtitle { margin: 0 0 var(--space-xs); font-family: var(--font-display, inherit); font-size: var(--text-base); }
+.pwform .srow:first-child { border-top: 0; }
 
 .srow textarea { min-width: 0; width: 100%; grid-column: 1 / -1; min-height: 4.5em; resize: vertical; }
 
@@ -4572,6 +4575,11 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     if (!navigator.onLine || /failed to fetch|networkerror|load failed/i.test(m)) return 'You are offline or the server cannot be reached.';
     if (c === 'over_email_send_rate_limit' || /rate limit|too many|after \d+ seconds/i.test(m)) return 'Too many emails requested. Wait a minute and try again.';
     if (c === 'otp_expired' || /expired|invalid/i.test(m) && /token|otp|code/i.test(m)) return 'That code is wrong or has expired. Request a new one.';
+    if (c === 'invalid_credentials' || /invalid login credentials/i.test(m)) return 'That email and password do not match. Check them, or use an email link below.';
+    if (c === 'over_request_rate_limit' || /request rate limit/i.test(m)) return 'Too many attempts. Wait a minute and try again.';
+    if (c === 'same_password' || /should be different from the old password/i.test(m)) return 'That is already your password. Pick a different one.';
+    if (c === 'weak_password' || /password should be|weak password/i.test(m)) return 'That password is too weak. Use at least 8 characters.';
+    if (c === 'email_not_confirmed' || /email not confirmed/i.test(m)) return 'This email has not been confirmed yet. Use an email link once, then you can use a password.';
     if (/signups? not allowed|signup is disabled/i.test(m)) return 'This email is not registered here.';
     return m;
   }
@@ -4706,6 +4714,36 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
       if (r.data && r.data.session) onSession(r.data.session, 'SIGNED_IN');
       setState({ busy: false });
     } catch (e) { setState({ busy: false, error: errText(e) }); }
+  }
+  /** Email + password sign-in. No email is sent, so the mailer's rate limit does not apply. */
+  async function signInPassword(email, password) {
+    email = String(email || '').trim().toLowerCase();
+    password = String(password == null ? '' : password);
+    if (!sb) return setState({ error: 'Sync is not available in this browser.' });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return setState({ error: 'Enter a valid email address.', msg: '' });
+    if (!password) return setState({ error: 'Enter your password.', msg: '' });
+    setState({ busy: true, error: null, msg: '' });
+    try {
+      var r = await sb.auth.signInWithPassword({ email: email, password: password });
+      if (r.error) throw r.error;
+      if (r.data && r.data.session) onSession(r.data.session, 'SIGNED_IN');
+      setState({ busy: false });
+    } catch (e) { setState({ busy: false, error: errText(e) }); }
+  }
+  /** Set or change the signed-in account's password (updateUser). Returns true on success. */
+  async function changePassword(password, repeat) {
+    password = String(password == null ? '' : password);
+    if (!sb || st.status !== 'signedIn') { setState({ error: 'Sign in first.', msg: '' }); return false; }
+    if (st.testUser) { setState({ error: 'Not available in test mode.', msg: '' }); return false; }
+    if (password.length < 8) { setState({ error: 'Use at least 8 characters.', msg: '' }); return false; }
+    if (repeat != null && password !== String(repeat)) { setState({ error: 'The two passwords do not match.', msg: '' }); return false; }
+    setState({ busy: true, error: null, msg: '' });
+    try {
+      var r = await sb.auth.updateUser({ password: password });
+      if (r.error) throw r.error;
+      setState({ busy: false, error: null, msg: 'Password changed. You can use it to sign in on any device.' });
+      return true;
+    } catch (e) { setState({ busy: false, error: errText(e) }); return false; }
   }
   function cancelCode() { lsDel(K.pending); setState({ pendingEmail: null, status: 'signedOut', error: null, msg: '' }); }
   async function verifyTypes(tokenHash, type) {
@@ -4878,7 +4916,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   var Cloud = window.Cloud = {
     state: function () { return Object.assign({}, st); },
     onChange: function (f) { listeners.push(f); return function () { listeners = listeners.filter(function (x) { return x !== f; }); }; },
-    attach: attach, quiet: quiet, sendCode: sendCode, verifyCode: verifyCode, pasteLink: pasteLink, cancelCode: cancelCode, signOut: signOut, syncNow: function () { return syncNow({ cards: true, verses: true, attempts: true, force: true }); },
+    attach: attach, quiet: quiet, sendCode: sendCode, signInPassword: signInPassword, changePassword: changePassword, verifyCode: verifyCode, pasteLink: pasteLink, cancelCode: cancelCode, signOut: signOut, syncNow: function () { return syncNow({ cards: true, verses: true, attempts: true, force: true }); },
     SITE: SITE, URL: URL,
     // test/diagnostic hooks (not used by the UI): a password sign-in for a throw-away test user, and the raw client
     _dev: {
@@ -5195,7 +5233,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   // ---------- debug log (on-device, IndexedDB) ----------
   // One record per recite attempt, written at the same moments the existing results log is. Recording never touches grading,
   // scheduling or the UI: every write is asynchronous, queued and failure-tolerant.
-  var APP_VERSION = 'sm-v23';
+  var APP_VERSION = 'sm-v24';
   var SESSION_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   var VOICE_RMS = 0.02;
   var clipState = { off: false, reason: '', suspects: 0 };   // off: a recorder failure turned clip capture off for this session
@@ -6609,13 +6647,14 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   }
   function renderCloud(box) {
     var C = window.Cloud, s = C && C.state();
-    var prevEmail = box.querySelector('#cloud-email'), prevCode = box.querySelector('#cloud-code'), prevPaste = box.querySelector('#cloud-paste');
-    var keepEmail = prevEmail ? prevEmail.value : '', keepCode = prevCode ? prevCode.value : '', keepPaste = prevPaste ? prevPaste.value : '';
+    var prevEmail = box.querySelector('#cloud-email'), prevCode = box.querySelector('#cloud-code'), prevPaste = box.querySelector('#cloud-paste'), prevPw = box.querySelector('#cloud-password');
+    var keepEmail = prevEmail ? prevEmail.value : '', keepCode = prevCode ? prevCode.value : '', keepPaste = prevPaste ? prevPaste.value : '', keepPw = prevPw ? prevPw.value : '';
     clear(box);
     if (!C || !s.available) {
       box.appendChild(h('p', { class: 'dim small' }, 'Sync is not available here. Everything still works on this device.'));
       return;
     }
+    var msgPlaced = false;
     var msg = h('p', { class: 'cloud-msg' + (s.error ? ' err' : ' dim small'), id: 'cloud-msg', role: 'status', 'aria-live': 'polite' }, s.error || s.msg || '');
     if (s.status === 'signedIn') {
       box.appendChild(h('p', { class: 'cloud-who' }, 'Signed in as ', h('b', { id: 'cloud-email-shown' }, s.email || '')));
@@ -6627,6 +6666,15 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
       box.appendChild(h('div', { class: 'actions row' },
         h('button', { class: 'btn primary', id: 'cloud-sync', onclick: function () { C.syncNow(); } }, 'Sync now'),
         h('button', { class: 'btn', id: 'cloud-signout', onclick: function () { if (confirm('Sign out on this device? Your verses and progress stay here, and you will need to sign in again to see them.')) C.signOut(); } }, 'Sign out')));
+      var np = h('input', { type: 'password', id: 'cloud-newpw', autocomplete: 'new-password', autocapitalize: 'none', spellcheck: 'false', minlength: '8', placeholder: 'At least 8 characters', 'aria-label': 'New password' });
+      var np2 = h('input', { type: 'password', id: 'cloud-newpw2', autocomplete: 'new-password', autocapitalize: 'none', spellcheck: 'false', minlength: '8', placeholder: 'Repeat the new password', 'aria-label': 'Repeat the new password' });
+      var setPw = function () { C.changePassword(np.value, np2.value).then(function (okPw) { if (okPw) { np.value = ''; np2.value = ''; } }); };
+      np2.addEventListener('keydown', function (e) { if (e.key === 'Enter') setPw(); });
+      box.appendChild(h('div', { class: 'pwbox' },
+        h('h4', { class: 'pwtitle' }, 'Password'),
+        h('p', { class: 'dim small' }, 'Set or change the password you sign in with, so you do not need an email each time.'),
+        h('div', { class: 'srow' }, np), h('div', { class: 'srow' }, np2),
+        h('div', { class: 'actions row' }, h('button', { class: 'btn', id: 'cloud-setpw', disabled: s.busy, onclick: setPw }, s.busy ? 'Saving…' : 'Change password'))));
     } else if (s.status === 'codeSent' && s.pendingEmail) {
       box.appendChild(h('p', { class: 'cloud-who' }, 'A sign-in link was sent to ', h('b', null, s.pendingEmail), '.'));
       var paste = h('textarea', { id: 'cloud-paste', rows: '3', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'https://…/auth/v1/verify?token=…', 'aria-label': 'Paste the sign-in link', value: keepPaste });
@@ -6641,19 +6689,26 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
         h('button', { class: 'btn', id: 'cloud-resend', disabled: s.busy, onclick: function () { C.sendCode(s.pendingEmail); } }, 'Send a new link'),
         h('button', { class: 'btn', id: 'cloud-cancel', onclick: function () { C.cancelCode(); } }, 'Use a different email')));
     } else {
-      box.appendChild(h('p', { class: 'dim small' }, 'Enter your email and we\'ll send a sign-in link. Then long-press the link in Mail, copy it, and paste it below. Don\'t tap the link: it opens your browser, not this app.'));
-      var em = h('input', { type: 'email', id: 'cloud-email', inputmode: 'email', autocomplete: 'email', autocapitalize: 'none', spellcheck: 'false', placeholder: 'you@example.com', 'aria-label': 'Email address', value: keepEmail });
+      var em = h('input', { type: 'email', id: 'cloud-email', name: 'username', inputmode: 'email', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', placeholder: 'you@example.com', 'aria-label': 'Email address', value: keepEmail });
+      var pw = h('input', { type: 'password', id: 'cloud-password', name: 'password', autocomplete: 'current-password', autocapitalize: 'none', spellcheck: 'false', placeholder: 'Password', 'aria-label': 'Password', value: keepPw });
       var paste0 = h('textarea', { id: 'cloud-paste', rows: '3', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'https://…/auth/v1/verify?token=…', 'aria-label': 'Paste the sign-in link', value: keepPaste });
       var send = function () { C.sendCode(em.value); };
+      var goPw = function () { C.signInPassword(em.value, pw.value); };
       var goPaste = function () { C.pasteLink(paste0.value); };
-      em.addEventListener('keydown', function (e) { if (e.key === 'Enter') send(); });
       paste0.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); goPaste(); } });
-      box.appendChild(h('label', { class: 'srow' }, h('span', null, 'Email'), em));
-      box.appendChild(h('div', { class: 'actions row' }, h('button', { class: 'btn primary', id: 'cloud-send', disabled: s.busy, onclick: send }, s.busy ? 'Sending…' : 'Email me a link')));
-      box.appendChild(h('label', { class: 'srow' }, h('span', null, 'Already have the email? Paste the sign-in link'), paste0, h('small', null, 'In Mail, long-press the link, copy it, and paste it here. Do not tap the link: it opens your browser, not this app.')));
-      box.appendChild(h('div', { class: 'actions row' }, h('button', { class: 'btn', id: 'cloud-verify', disabled: s.busy, onclick: goPaste }, s.busy ? 'Checking…' : 'Sign in with the link')));
+      box.appendChild(h('form', { class: 'pwform', novalidate: 'novalidate', onsubmit: function (e) { e.preventDefault(); goPw(); } },
+        h('label', { class: 'srow' }, h('span', null, 'Email'), em),
+        h('label', { class: 'srow' }, h('span', null, 'Password'), pw),
+        h('div', { class: 'actions row' }, h('button', { class: 'btn primary', type: 'submit', id: 'cloud-pwsignin', disabled: s.busy }, s.busy ? 'Signing in…' : 'Sign in'))));
+      box.appendChild(msg); msgPlaced = true;
+      box.appendChild(h('div', { class: 'linkbox' },
+        h('h4', { class: 'pwtitle' }, 'No password? Use an email link'),
+        h('p', { class: 'dim small' }, 'We\'ll email you a sign-in link to the address above. Then long-press the link in Mail, copy it, and paste it below. Don\'t tap the link: it opens your browser, not this app. The mailer only sends a few emails an hour.'),
+        h('div', { class: 'actions row' }, h('button', { class: 'btn', id: 'cloud-send', disabled: s.busy, onclick: send }, 'Email me a link')),
+        h('label', { class: 'srow' }, h('span', null, 'Already have the email? Paste the sign-in link'), paste0, h('small', null, 'In Mail, long-press the link, copy it, and paste it here.')),
+        h('div', { class: 'actions row' }, h('button', { class: 'btn', id: 'cloud-verify', disabled: s.busy, onclick: goPaste }, 'Sign in with the link'))));
     }
-    box.appendChild(msg);
+    if (!msgPlaced) box.appendChild(msg);
   }
 
 

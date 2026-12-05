@@ -193,6 +193,54 @@ test('migrateLibrary removes matching placeholders, adds library verses, stays i
   assert.equal(dup.cards.find(c => c.id === 'user-1').text, 'x');
 });
 
+
+test('migrateLibrary rewrites the Psalm 46:5 typo in place and leaves Psalm 49:6 alone', () => {
+  global.window = {};
+  delete require.cache[require.resolve('../library-verses.js')];
+  require('../library-verses.js');
+  const lib = global.window.LIBRARY_VERSES;
+  const typo = lib.find(v => v.ref === 'Psalm 49:5');
+  const six = lib.find(v => v.ref === 'Psalm 49:6');
+  assert.ok(typo && typo.id === 'lib-psalm-49-5' && typo.cardNumber === '31');
+  assert.match(typo.text, /^Why should I fear in times of trouble/);
+  assert.ok(six && six.id === 'lib-psalm-49-6' && six.cardNumber === '59');
+  assert.equal(lib.filter(v => /Psalm 46:5/.test(v.ref) || v.id === 'lib-psalm-46-5').length, 0);
+  assert.equal(lib.filter(v => v.ref === 'Psalm 49:5').length, 1);
+
+  const old = S.makeLibraryCard({
+    id: 'lib-psalm-46-5', ref: 'Psalm 46:5', translation: 'ESV',
+    text: 'God is in the midst of her; she shall not be moved; God will help her when morning dawns.',
+    memorized: '2013-07-09', cardNumber: '31'
+  }, T0);
+  old.due = '2027-01-15';
+  old.lastAttempt = '2026-12-01';
+  old.phase = 'review';
+  old.reviewStart = '2013-07-09';
+  const neighbor = S.makeLibraryCard(six, T0);
+  neighbor.due = '2026-12-20';
+  const first = S.migrateLibrary([old, neighbor], lib, [], T0);
+  assert.equal(first.renamed, 1);
+  assert.equal(first.added, 193); // the rest of the 195, minus the two already present
+  const moved = first.cards.find(c => c.id === 'lib-psalm-49-5');
+  assert.ok(moved);
+  assert.equal(moved.ref, 'Psalm 49:5');
+  assert.equal(moved.text, typo.text);
+  assert.equal(moved.due, '2027-01-15');
+  assert.equal(moved.lastAttempt, '2026-12-01');
+  assert.equal(moved.reviewStart, '2013-07-09');
+  assert.equal(moved.cardNumber, '31');
+  assert.equal(first.cards.filter(c => c.id === 'lib-psalm-46-5' || c.ref === 'Psalm 46:5').length, 0);
+  assert.equal(first.cards.filter(c => c.ref === 'Psalm 49:5').length, 1);
+  const kept = first.cards.find(c => c.id === 'lib-psalm-49-6');
+  assert.equal(kept.ref, 'Psalm 49:6');
+  assert.equal(kept.due, '2026-12-20');
+  assert.equal(kept.text, six.text);
+  const again = S.migrateLibrary(first.cards, lib, [], T0);
+  assert.equal(again.changed, false);
+  assert.equal(again.renamed, 0);
+  assert.equal(again.added, 0);
+});
+
 test('isLongTermReview is weekly/monthly/lifetime only, not daily, block, or recovery', () => {
   const life = Object.assign(S.makeCard({ id: 'life', ref: 'Life 1:1', text: 'x' }, T0), {
     phase: 'review', reviewStart: S.addDays(T0, -2000), due: S.addDays(T0, 40), lastAttempt: '2019-01-01'

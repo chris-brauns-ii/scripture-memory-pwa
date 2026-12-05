@@ -42,7 +42,7 @@
   // ---------- debug log (on-device, IndexedDB) ----------
   // One record per recite attempt, written at the same moments the existing results log is. Recording never touches grading,
   // scheduling or the UI: every write is asynchronous, queued and failure-tolerant.
-  var APP_VERSION = 'sm-v18';
+  var APP_VERSION = 'sm-v19';
   var SESSION_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   var VOICE_RMS = 0.02;
   var clipState = { off: false, reason: '', suspects: 0 };   // off: a recorder failure turned clip capture off for this session

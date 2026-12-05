@@ -312,13 +312,30 @@
    * memorized long-term reviews, staggered across the 120-day lifetime interval.
    * Existing cards with real/custom progress are kept and never duplicated by ref.
    */
+  /**
+   * Known typo fixes in the imported library. A deck that already has the old card
+   * (by the typo's library id) is updated in place: id, ref and text change, schedule
+   * and history stay. Only these listed typo ids are rewritten.
+   */
+  var LIBRARY_RENAMES = {
+    'lib-psalm-46-5': { id: 'lib-psalm-49-5', ref: 'Psalm 49:5' }
+  };
   function migrateLibrary(cards, library, seedVerses, todayStr) {
-    var next = [], i, c, v, id, key, have = {}, added = 0, removed = 0, changed = false;
+    var next = [], i, c, v, id, key, have = {}, added = 0, removed = 0, renamed = 0, changed = false, fix, libById = {};
     cards = cards || [];
     library = library || [];
+    for (i = 0; i < library.length; i++) libById[libraryId(library[i])] = library[i];
     for (i = 0; i < cards.length; i++) {
       c = cards[i];
       if (isPlaceholderSeed(c, seedVerses)) { removed++; changed = true; continue; }
+      fix = c && c.id && LIBRARY_RENAMES[c.id];
+      if (fix && libById[fix.id]) {
+        // Copy so we never mutate the caller's card object.
+        c = Object.assign({}, c, { id: fix.id, ref: libById[fix.id].ref || fix.ref, text: libById[fix.id].text, translation: libById[fix.id].translation || c.translation });
+        if (libById[fix.id].cardNumber != null && libById[fix.id].cardNumber !== '') c.cardNumber = String(libById[fix.id].cardNumber);
+        renamed++;
+        changed = true;
+      }
       next.push(c);
       have[normRef(c.ref)] = true;
       if (c.id) have['id:' + c.id] = true;
@@ -334,7 +351,7 @@
       added++;
       changed = true;
     }
-    return { cards: next, changed: changed, added: added, removed: removed };
+    return { cards: next, changed: changed, added: added, removed: removed, renamed: renamed };
   }
 
 
@@ -407,7 +424,7 @@
     recordCorrection: recordCorrection, toBlock: toBlock, inRecovery: inRecovery,
     describe: describe, demoSpread: demoSpread, verseNum: verseNum,
     normRef: normRef, libraryId: libraryId, parseMemorized: parseMemorized, staggerDue: staggerDue,
-    isPlaceholderSeed: isPlaceholderSeed, makeLibraryCard: makeLibraryCard, migrateLibrary: migrateLibrary,
+    isPlaceholderSeed: isPlaceholderSeed, makeLibraryCard: makeLibraryCard, migrateLibrary: migrateLibrary, LIBRARY_RENAMES: LIBRARY_RENAMES,
     isLongTermReview: isLongTermReview, pickEndless: pickEndless, endlessPool: endlessPool, nextEndless: nextEndless
   };
 });

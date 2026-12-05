@@ -247,10 +247,10 @@ window.LIBRARY_VERSES = [
     "cardNumber": "30"
   },
   {
-    "id": "lib-psalm-46-5",
-    "ref": "Psalm 46:5",
+    "id": "lib-psalm-49-5",
+    "ref": "Psalm 49:5",
     "translation": "ESV",
-    "text": "God is in the midst of her; she shall not be moved; God will help her when morning dawns.",
+    "text": "Why should I fear in times of trouble, when the iniquity of those who cheat me surrounds me,",
     "memorized": "2013-07-09",
     "cardNumber": "31"
   },

@@ -53,7 +53,7 @@
   // ---------- debug log (on-device, IndexedDB) ----------
   // One record per recite attempt, written at the same moments the existing results log is. Recording never touches grading,
   // scheduling or the UI: every write is asynchronous, queued and failure-tolerant.
-  var APP_VERSION = 'sm-v24';
+  var APP_VERSION = 'sm-v25';
   var SESSION_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   var VOICE_RMS = 0.02;
   var clipState = { off: false, reason: '', suspects: 0 };   // off: a recorder failure turned clip capture off for this session
@@ -469,7 +469,7 @@
    */
   function hybridGrade(card, wsText, meta) {
     var model = settings.strictModel, tok = study.asrTok = (study.asrTok || 0) + 1;
-    var asr = { policy: settings.strictAsr, model: model, webspeechText: wsText, whisperText: null, whisperMs: null, used: 'webspeech', why: '' };
+    var asr = { policy: settings.strictAsr, model: model, webspeechText: wsText, whisperText: null, whisperMs: null, webspeechErrors: null, whisperErrors: null, skipped: false, winner: null, used: 'webspeech', why: '' };
     function go(text, used) {
       if (tok !== study.asrTok || study.mode !== 'listening' || study.sess || !currentCard() || currentCard().id !== card.id) { if (tok === study.asrTok) setChecking(''); return; }   // skipped meanwhile
       asr.used = used; setChecking('');
@@ -477,6 +477,11 @@
       if (used === 'whisper') { meta.engine = 'webspeech+whisper'; meta.transcribeMs = asr.whisperMs; }
       gradeAttempt(text, used === 'whisper' ? 'webspeech+whisper' : 'webspeech', meta);
     }
+    var policy = settings.strictAsr === 'whisper' ? 'whisper' : 'either';
+    var wsErrors = G.gradeStrict(wsText, card.text).summary.errors;
+    asr.webspeechErrors = wsErrors;
+    // 'either': browser speech already matches every word (after sound-alikes) -> grade now, no Whisper wait.
+    if (policy === 'either' && wsErrors === 0) { asr.skipped = true; asr.winner = 'webspeech'; asr.why = 'browser speech was already a perfect match; Whisper skipped'; go(wsText, 'webspeech'); return; }
     var ready = asrStub ? true : Speech.whisperReady(model);
     if (!ready) { preloadGradingModel(); asr.why = 'Whisper model not ready (' + whisperState.phase + ')'; go(wsText, 'webspeech'); return; }
     setChecking('Checking with Whisper…');
@@ -491,12 +496,17 @@
         return go(wsText, 'webspeech');
       }
       whisperState.fails = 0; asr.whisperText = r.text; asr.whisperMs = r.ms;
-      if (wordCount(r.text) < 0.5 * wordCount(wsText)) { asr.why = 'Whisper heard far fewer words than browser speech; used browser speech'; return go(wsText, 'webspeech'); }
-      if (settings.strictAsr === 'either') {
-        var ew = G.gradeStrict(r.text, card.text).summary.errors, es = G.gradeStrict(wsText, card.text).summary.errors;
-        asr.why = 'either: Whisper ' + ew + ' error(s), browser speech ' + es;
-        return go(es < ew ? wsText : r.text, es < ew ? 'webspeech' : 'whisper');
+      if (wordCount(r.text) < 0.5 * wordCount(wsText)) { asr.winner = 'webspeech'; asr.why = 'Whisper heard far fewer words than browser speech; used browser speech'; return go(wsText, 'webspeech'); }
+      var ew = G.gradeStrict(r.text, card.text).summary.errors;
+      asr.whisperErrors = ew;
+      if (policy === 'either') {
+        // fewer errors wins; a tie keeps browser speech (the words already shown live)
+        var useWs = wsErrors <= ew;
+        asr.winner = useWs ? 'webspeech' : 'whisper';
+        asr.why = 'either: Whisper ' + ew + ' error(s), browser speech ' + wsErrors + ' -> ' + (useWs ? 'browser speech' : 'Whisper');
+        return go(useWs ? wsText : r.text, useWs ? 'webspeech' : 'whisper');
       }
+      asr.winner = 'whisper';
       go(r.text, 'whisper');
     });
   }
@@ -644,10 +654,13 @@
     var d = G.gradeStrict(text, card.text, []);
     var r = { kind: kind, text: text, diff: d, overridden: [], committed: false, via: via, peeked: study.hint >= 2, stamp: Date.now(), taps: 0 };
     r.trNotes = translationNotesFor(card, d.ops);
+    r.soundedLike = d.pass ? null : wrongVerseFor(card, text);
+    if (r.soundedLike) r.trNotes = [];   // a different verse: word-level notes would be noise
     var acc = d.summary.accepted;
     r.dbgId = openDebugRecord(card, kind, text, via, meta, {
       diff: sumOps(d.ops),
       translationNotes: r.trNotes.length ? r.trNotes : undefined,
+      wrongVerse: r.soundedLike || undefined,
       score: { mode: 'strict', errors: d.summary.errors, flagged: d.summary.flagged, accepted: acc, missed: d.summary.missed, extra: d.summary.extra, sub: d.summary.sub, heardWords: d.heardWords, targetWords: d.targetWords },
       thresholds: { mode: 'strict', maxErrors: 0 },
       decision: { pass: d.pass, why: d.pass ? (acc ? 'every word matched; ' + acc + ' sound-alike or differently-split word(s) counted as correct' : 'every word matched') : d.summary.errors + ' word(s) off: missed ' + d.summary.missed + ', extra ' + d.summary.extra + ', swapped ' + d.summary.sub + (acc ? '; ' + acc + ' sound-alike(s) counted as correct' : '') } });
@@ -656,9 +669,16 @@
     if (d.pass) { commitResult(); r.markIdx = addMark(markKind(card)); }
     renderStudy();
     // A pass that leaned on a sound-alike stays up a little longer so the accepted word can be read.
-    study.timer = setTimeout(autoAdvance, d.pass ? REVIEW_PASS_HOLD_MS + (acc ? ACCEPTED_HOLD_MS : 0) : FAIL_HOLD_MS + (r.trNotes.length ? 1500 : 0));
+    study.timer = setTimeout(autoAdvance, d.pass ? REVIEW_PASS_HOLD_MS + (acc ? ACCEPTED_HOLD_MS : 0) : FAIL_HOLD_MS + (r.trNotes.length || r.soundedLike ? 1500 : 0));
   }
 
+  /** A badly failed strict attempt that matches another verse much better (deck cards + EXTRA_VERSES). Still a miss for this card. */
+  function wrongVerseFor(card, text) {
+    try {
+      var corpus = cards.map(function (c) { return { ref: c.ref, text: c.text, translation: c.translation }; }).concat(window.EXTRA_VERSES || []);
+      return G.findWrongVerse(text, card, corpus);
+    } catch (e) { return null; }
+  }
   /** Misses that are the other translation's wording (NIV vs ESV). Informational only: they still count as misses. */
   function translationNotesFor(card, ops) {
     try {
@@ -697,7 +717,7 @@
     var sum = currentSummary(), pass = sum.pass, t = today();
     var ovWords = r.diff.ops.filter(function (o) { return r.overridden.indexOf(o.id) >= 0; })
       .map(function (o) { return (o.target || o.heard) + (o.heard && o.target && o.heard !== o.target ? ' (heard "' + o.heard + '")' : ''); });
-    var detail = 'missed ' + sum.missed + ', extra ' + sum.extra + ', swapped ' + sum.sub + (sum.accepted ? ', accepted ' + sum.accepted : '') + (r.peeked ? ', peeked' : '');
+    var detail = 'missed ' + sum.missed + ', extra ' + sum.extra + ', swapped ' + sum.sub + (sum.accepted ? ', accepted ' + sum.accepted : '') + (r.peeked ? ', peeked' : '') + (r.soundedLike ? ', sounded like ' + r.soundedLike.ref : '');
     if (r.kind === 'review') {
       var out = S.recordReview(card, t, pass, schedCfg());
       replaceCard(out.card);
@@ -1280,13 +1300,21 @@
       else span.appendChild(document.createTextNode(o.heard));
       wrap.appendChild(span); wrap.appendChild(document.createTextNode(' '));
     });
-    var seen = {}, notes = (r.trNotes || []).filter(function (x) { return r.overridden.indexOf(x.id) < 0 && !seen[x.word + x.translation] && (seen[x.word + x.translation] = 1); });
-    if (!notes.length) return wrap;
-    var box = h('div', { class: 'diffbox' }, wrap);
-    notes.forEach(function (x) {
-      box.appendChild(h('p', { class: 'trnote' }, '\u201c' + x.word + '\u201d is the ' + x.translation + ' wording. This card is ' + (currentCard() && currentCard().translation || 'the other translation') + ', so it still counts as a miss.'));
-    });
+    var seen = {}, notes = (r.trNotes || []).filter(function (x) { var k = x.kind + '|' + x.word; return r.overridden.indexOf(x.id) < 0 && !seen[k] && (seen[k] = 1); });
+    if (!notes.length && !r.soundedLike) return wrap;
+    var box = h('div', { class: 'diffbox' });
+    if (r.soundedLike) box.appendChild(h('p', { class: 'trnote wrongverse', role: 'status' }, 'That sounded like ', h('b', null, r.soundedLike.ref), '. It still counts as a miss for ' + ((currentCard() && currentCard().ref) || 'this card') + '.'));
+    box.appendChild(wrap);
+    var cardTr = currentCard() && currentCard().translation || 'the other translation';
+    notes.forEach(function (x) { box.appendChild(h('p', { class: 'trnote' }, noteText(x, cardTr))); });
     return box;
+  }
+
+  function noteText(x, cardTr) {
+    var q = function (w) { return '\u201c' + String(w).replace(/[^\p{L}\p{N}' -]/gu, '') + '\u201d'; };
+    if (x.kind === 'variant') return q(x.word) + ' is the ' + x.label + ' wording' + (x.target ? ' for ' + q(x.target) : '') + '. This card is ' + cardTr + ', so it still counts as a miss.';
+    if (x.kind === 'form') return q(x.word) + ' is a different form of ' + q(x.target) + '. The verse says ' + q(x.target) + ', so it still counts as a miss.';
+    return q(x.word) + ' is the ' + x.translation + ' wording. This card is ' + cardTr + ', so it still counts as a miss.';
   }
 
   // ---------- Verses view ----------
@@ -1601,7 +1629,7 @@
       return h('input', { type: 'number', min: min, max: max, step: step, value: settings[key], onchange: function (e) { var v = parseFloat(e.target.value); if (!isNaN(v)) { settings[key] = v; saveSettings(); } } });
     }
     function sel(key, opts) {
-      return h('select', { onchange: function (e) { var v = e.target.value; settings[key] = (typeof settings[key] === 'number') ? parseFloat(v) : v; saveSettings();
+      return h('select', { onchange: function (e) { var v = e.target.value; settings[key] = (typeof settings[key] === 'number') ? parseFloat(v) : v; if (key === 'strictAsr') settings.strictAsrChosen = true; saveSettings();
         if (key === 'strictAsr' || key === 'strictModel' || key === 'engine') { whisperState.failed = false; whisperState.fails = 0; whisperState.phase = Speech.whisperReady(settings.strictModel) ? 'ready' : 'idle'; preloadGradingModel(true); if (key !== 'strictModel') renderSettings(); } } },
         opts.map(function (o) { var op = h('option', { value: o[0] }, o[1]); if (String(settings[key]) === String(o[0])) op.selected = true; return op; }));
     }
@@ -1613,8 +1641,8 @@
     cur.appendChild(row('Engine', sel('engine', [['webspeech', 'Browser speech (Web Speech API)'], ['whisper', 'Whisper in browser (transformers.js)']]),
       'Whisper downloads ~40–150 MB from a CDN on first use, then runs offline. Audio never leaves your device.'));
     if (settings.engine !== 'whisper') {
-      cur.appendChild(row('Grade Review and Endless with', sel('strictAsr', [['whisper', 'Whisper (re-reads the recording)'], ['either', 'Whisper or browser speech, whichever is cleaner'], ['webspeech', 'Browser speech only']]),
-        'Browser speech still shows your words live. After you finish, Whisper re-reads the recording on your device and that is what gets graded. If Whisper is not ready or fails, browser speech grades as before. New Verses (the 5-day sequence) always uses browser speech.'));
+      cur.appendChild(row('Grade Review and Endless with', sel('strictAsr', [['either', 'Whichever is cleaner (recommended)'], ['whisper', 'Whisper only (re-reads the recording)'], ['webspeech', 'Browser speech only']]),
+        'Browser speech shows your words live. Recommended: if it already matched every word, you are graded at once; otherwise Whisper re-reads the recording on your device and the transcript with fewer mistakes counts. Whisper only always waits for Whisper. If Whisper is not ready or fails, browser speech grades. New Verses (the 5-day sequence) always uses browser speech.'));
       cur.appendChild(row('Whisper model for grading', sel('strictModel', [['Xenova/whisper-base.en', 'base.en (accurate, ~75 MB)'], ['Xenova/whisper-tiny.en', 'tiny.en (faster, ~40 MB, less accurate)']])));
       cur.appendChild(h('p', { class: 'dim small', id: 'wgstat' }, whisperStatusText()));
     }

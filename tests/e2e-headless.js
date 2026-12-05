@@ -440,7 +440,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
     const r0 = real[0];
     const need = ['id', 'ts', 'cardId', 'ref', 'translation', 'kind', 'stage', 'engine', 'refText', 'transcript', 'interim', 'score', 'thresholds', 'decision', 'overrides', 'hint', 'typed', 'durations', 'appVersion', 'userAgent', 'clip', 'session'];
     ok(need.every(k => k in r0), 'debug log: a record has every field (' + need.filter(k => !(k in r0)).join(',') + ' missing)');
-    ok(r0.appVersion === 'sm-v24' && /HeadlessChrome|Chrome/.test(r0.userAgent), 'debug log: app version and user agent are recorded');
+    ok(r0.appVersion === 'sm-v25' && /HeadlessChrome|Chrome/.test(r0.userAgent), 'debug log: app version and user agent are recorded');
     ok(r0.decision.pass === true && r0.thresholds.mode === 'strict' && r0.score.errors === 0 && r0.final && r0.final.pass === true && r0.committed === true, 'debug log: strict decision, thresholds, score and committed outcome recorded');
     ok(r0.interim.length >= 1 && r0.durations.listenMs > 0 && r0.durations.firstResultMs > 0 && r0.durations.timeToResultMs > 0, 'debug log: interim transcripts and listen / result timings recorded');
     ok(r0.clip.stored === true && r0.clip.bytes > 500 && /webm|mp4|ogg/.test(r0.clip.mime) && r0.clip.status === 'recorded', 'debug log: the fake mic clip is linked to the record (' + r0.clip.bytes + ' bytes, ' + r0.clip.mime + ')');
@@ -697,6 +697,39 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
     ok(await ev('!document.querySelector(".trnote")'), 'translation note: a word from neither translation gets no note');
     await ev('window.__sm.nextPressed()'); await sleep(100);
   }
+  // sm-v25: wrong verse ("That sounded like ...") and the wider notes
+  {
+    await openCard('Psalm 49:5');
+    await ev(`window.__sm.gradeAttempt(${JSON.stringify('Oh God, you are my God. Earnestly I seek you. My soul thirsts for you. My flesh faints for you as in a dry and weary land where there is no water.')}, 'typed')`);
+    await sleep(250);
+    ok(await ev('window.__sm.state().study.result.diff.pass') === false, 'wrong verse: still a miss for the card on screen');
+    const wv = await ev('(document.querySelector(".trnote.wrongverse")||{}).textContent||""');
+    ok(/That sounded like Psalm 63:1/.test(wv) && /still counts as a miss for Psalm 49:5/.test(wv), 'wrong verse: says "That sounded like Psalm 63:1" (' + wv + ')');
+    const rec = (await records()).filter(r => r.ref === 'Psalm 49:5').slice(-1)[0];
+    ok(rec && rec.wrongVerse && rec.wrongVerse.ref === 'Psalm 63:1' && rec.wrongVerse.similarity >= 0.7, 'wrong verse: logged in the debug record ' + JSON.stringify(rec && rec.wrongVerse));
+    await ev('window.__sm.nextPressed()'); await sleep(100);
+    await openCard('Psalm 49:5');
+    await ev(`window.__sm.gradeAttempt(${JSON.stringify('Why should I faint in times of trouble when the iniquity of those who cheat me surrounds me')}, 'typed')`); await sleep(250);
+    ok(await ev('!document.querySelector(".trnote.wrongverse")'), 'wrong verse: a one-word slip is not called a different verse');
+    await ev('window.__sm.nextPressed()'); await sleep(100);
+  }
+  {
+    const txt = await openCard('Proverbs 25:28');
+    await ev(`window.__sm.gradeAttempt(${JSON.stringify(txt.replace('through', 'down'))}, 'typed')`); await sleep(250);
+    const notes = await ev('[...document.querySelectorAll(".trnote")].map(n=>n.textContent).join(" | ")');
+    ok(/“down” is the KJV wording for “through”/.test(notes) && /still counts as a miss/.test(notes), 'variant note: "down" is the KJV wording (' + notes + ')');
+    await ev('window.__sm.nextPressed()'); await sleep(100);
+    const t2 = await openCard('Romans 3:23');
+    await ev(`window.__sm.gradeAttempt(${JSON.stringify(t2.replace('fall short', 'fallen short'))}, 'typed')`); await sleep(250);
+    const n2 = await ev('[...document.querySelectorAll(".trnote")].map(n=>n.textContent).join(" | ")');
+    ok(/“fallen” is a different form of “fall”/.test(n2), 'form note: "fallen" is a different form of "fall" (' + n2 + ')');
+    await ev('window.__sm.nextPressed()'); await sleep(100);
+    const t3 = await openCard('1 Corinthians 10:13');
+    await ev(`window.__sm.gradeAttempt(${JSON.stringify(t3.replace('what you can bear', 'your abilities'))}, 'typed')`); await sleep(250);
+    const n3 = await ev('[...document.querySelectorAll(".trnote")].map(n=>n.textContent).join(" | ")');
+    ok(/“abilities” is the ESV wording/.test(n3), 'translation note: "abilities" on the NIV card is the ESV wording (' + n3 + ')');
+    await ev('window.__sm.nextPressed()'); await sleep(100);
+  }
   // Whisper re-reads the clip for strict attempts (policy 'whisper' default), Web Speech stays the fallback
   const REF = 'Philippians 2:3';
   const hy = async (wsSay, whisperExpr, setup) => {
@@ -741,7 +774,15 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   }
   {
     const { txt, rec } = await hy(t => t, swap, reset + OK_STUB + ';window.__sm.state().settings.strictAsr="either"');
-    ok(rec && rec.asr.policy === 'either' && rec.asr.used === 'webspeech' && rec.decision.pass === true && /either/.test(rec.asr.why), '"either" policy: Whisper slipped, browser speech was clean -> graded on the cleaner transcript (' + (rec && rec.asr.why) + ')');
+    ok(rec && rec.asr.policy === 'either' && rec.asr.used === 'webspeech' && rec.decision.pass === true && rec.asr.skipped === true && rec.asr.whisperText == null && rec.asr.webspeechErrors === 0 && rec.asr.winner === 'webspeech', '"either" policy: browser speech already perfect -> graded at once, Whisper skipped (' + (rec && rec.asr.why) + ')');
+  }
+  {
+    const { rec } = await hy(swap, t => t, reset + OK_STUB + ';window.__sm.state().settings.strictAsr="either"');
+    ok(rec && rec.asr.used === 'whisper' && rec.asr.skipped === false && rec.asr.webspeechErrors === 1 && rec.asr.whisperErrors === 0 && rec.asr.winner === 'whisper' && rec.decision.pass === true && /either/.test(rec.asr.why), '"either" policy: browser speech slipped, Whisper was clean -> Whisper counts; both error counts and the winner are logged (' + (rec && rec.asr.why) + ')');
+  }
+  {
+    const { rec } = await hy(swap, t => t.replace('selfish', 'sell fish').replace('conceit', 'concede'), reset + OK_STUB + ';window.__sm.state().settings.strictAsr="either"');
+    ok(rec && rec.asr.used === 'webspeech' && rec.asr.winner === 'webspeech' && rec.asr.whisperErrors > rec.asr.webspeechErrors && rec.decision.pass === false, '"either" policy: both slipped, browser speech had fewer errors -> browser speech counts (' + (rec && rec.asr.why) + ')');
   }
   {
     const { rec } = await hy(swap, t => t, reset + OK_STUB + ';window.__sm.state().settings.strictAsr="webspeech"');
@@ -788,7 +829,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   }
 
   ok(await ev('document.fonts.ready.then(()=>document.fonts.check("16px Newsreader") && document.fonts.check("16px Vollkorn") && document.fonts.check("16px Hanken Grotesk"))'), 'self-hosted Newsreader, Vollkorn and Hanken Grotesk are loaded');
-  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v24"))'), 'service worker cache is sm-v24 (includes fonts)');
+  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v25"))'), 'service worker cache is sm-v25 (includes fonts)');
   ok(errors.length === 0, 'no JS errors/console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(fails ? `\n${fails} FAILED` : '\nAll e2e checks passed');
   ws.close(); ch.kill(); await sleep(300); try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}

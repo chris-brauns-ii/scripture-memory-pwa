@@ -86,3 +86,17 @@ Clips are in the private bucket: create a signed URL (`createSignedUrl`) or down
 ## Tests
 
 `npm test` (pure logic: queue, idempotency, merge, verses) and `node tests/e2e-cloud.js` (two headless devices against the live project; needs a throw-away confirmed test user, see the header of that file).
+
+## Audio access for analysis (sm-v25): `clip-url` Edge Function
+
+The maintainer bot fetches attempt clips without the service key. The function `clip-url` (source in `supabase/functions/clip-url/index.ts`, deployed with JWT verification off because it does its own check) accepts a shared secret in the `x-clip-secret` header. Only the SHA-256 hash of that secret is stored, in `public.clip_access_keys` (RLS on, no policies, no grants to anon/authenticated). The service role is used only inside the function. It returns short-lived signed URLs (60 s to 1 h, default 10 min) and never returns keys.
+
+```
+POST https://jlljeasdgilcuikwrjfx.supabase.co/functions/v1/clip-url
+x-clip-secret: <secret>
+{"list": {"since": "2026-12-05T05:00:00Z", "limit": 50}}   -> {"attempts": [{id, created_at, ref, mode, graded_correct, path}]}
+{"attempt_id": "<uuid>", "expires_in": 120}                -> {"url", "path", "expires_in", "attempt"}
+{"path": "<uid>/<file>.webm"}                              -> {"url", "path", "expires_in"}
+```
+
+To revoke: `delete from public.clip_access_keys;`. To rotate: insert the new hash, then delete the old row.

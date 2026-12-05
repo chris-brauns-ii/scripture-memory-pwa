@@ -230,24 +230,104 @@
     return { ops: ops, distance: D[n][m], heardWords: A0.length, targetWords: m, summary: summarize(ops, []) };
   }
 
+  // ---- Light stemming (notes only, never grading) ------------------------------------------------------------------------
+  var IRREGULAR = { fallen: 'fall', fell: 'fall', gave: 'give', given: 'give', taken: 'take', took: 'take', spoke: 'speak', spoken: 'speak',
+    wrote: 'write', written: 'write', knew: 'know', known: 'know', saw: 'see', seen: 'see', came: 'come', went: 'go', gone: 'go',
+    made: 'make', said: 'say', ran: 'run', men: 'man', children: 'child', women: 'woman' };
+  /** crude English stem: abilities -> ability, fallen -> fall, sinned -> sin, loved/love -> lov */
+  function stem(w) {
+    w = String(w || '').toLowerCase();
+    if (IRREGULAR[w]) w = IRREGULAR[w];
+    if (w.length <= 3) return w;
+    if (/(ies|ied)$/.test(w) && w.length > 4) return w.slice(0, -3) + 'y';
+    if (/sses$/.test(w)) return w.slice(0, -2);
+    if (/ing$/.test(w) && w.length > 5) w = w.slice(0, -3);
+    else if (/ed$/.test(w) && w.length > 4) w = w.slice(0, -2);
+    else if (/en$/.test(w) && w.length > 5) w = w.slice(0, -2);
+    else if (/es$/.test(w) && w.length > 4) w = w.slice(0, -2);
+    else if (/s$/.test(w) && !/(ss|us|is)$/.test(w)) w = w.slice(0, -1);
+    if (/([^aeiouls])\1$/.test(w)) w = w.slice(0, -1);
+    if (w.length > 3) w = w.replace(/e$/, '');
+    return w;
+  }
+  /** two different words that share a stem (fallen/fall, abilities/ability) */
+  function sameStem(a, b) { a = String(a || '').toLowerCase(); b = String(b || '').toLowerCase(); return !!a && !!b && a !== b && stem(a) === stem(b); }
+  function plain(w) { return normalize(w).join(' '); }
+
   /**
-   * Translation notes. entry = {ESV:[words only ESV uses for this verse], NIV:[...]} (see translation-notes.js).
-   * For each missed/swapped/extra word whose heard form belongs to the OTHER translation of this verse, returns
-   * {id, word, translation}. It is only a note: the word is still a miss.
+   * Notes on a strict miss. Informational only: every noted word is still a miss.
+   * entry (translation-notes.js, per verse): { ESV:[words only ESV uses], NIV:[...], pairs:[{ESV:[...], NIV:[...]}] (aligned differences),
+   *   variants:{ NIV:[{heard, target, label}] } (other common wordings, e.g. KJV) }.
+   * Returns [{id, word, kind, translation?, target?, label?}]:
+   *   kind 'translation' — the heard word is the other translation's (ESV <-> NIV) wording for this verse
+   *   kind 'variant'     — the heard word is another common wording (label, e.g. 'KJV')
+   *   kind 'form'        — a different form of the verse word (fallen for fall)
    */
   function translationNotes(ops, entry, cardTranslation) {
-    if (!entry || (cardTranslation !== 'ESV' && cardTranslation !== 'NIV')) return [];
-    var other = cardTranslation === 'ESV' ? 'NIV' : 'ESV', set = {}, out = [];
-    (entry[other] || []).forEach(function (w) { set[w] = true; });
-    var own = {}; (entry[cardTranslation] || []).forEach(function (w) { own[w] = true; });
+    var out = [], hasTr = !!entry && (cardTranslation === 'ESV' || cardTranslation === 'NIV');
+    var other = cardTranslation === 'ESV' ? 'NIV' : 'ESV';
+    var otherStems = {}, ownStems = {}, pairs = [], variants = [];
+    if (hasTr) {
+      (entry[other] || []).forEach(function (w) { otherStems[stem(w)] = true; });
+      (entry[cardTranslation] || []).forEach(function (w) { ownStems[stem(w)] = true; });
+      (entry.pairs || []).forEach(function (p) {
+        var o = (p[other] || []).map(stem), c = (p[cardTranslation] || []).map(stem);
+        pairs.push({ other: o, own: c });
+        o.forEach(function (x) { if (c.indexOf(x) < 0) otherStems[x] = true; });
+      });
+    }
+    if (entry && entry.variants && entry.variants[cardTranslation]) variants = entry.variants[cardTranslation];
     ops.forEach(function (o) {
       if ((o.type !== 'sub' && o.type !== 'extra') || !o.heard) return;
-      var h = o.heard, forms = [h, h.replace(/s$/, ''), h.replace(/es$/, ''), h.replace(/ed$/, ''), h.replace(/d$/, ''), h.replace(/ing$/, '')];
-      for (var i = 0; i < forms.length; i++) {
-        if (forms[i].length > 2 && set[forms[i]] && !own[forms[i]]) { out.push({ id: o.id, word: h, translation: other }); return; }
+      var h = o.heard, hs = stem(h), t = o.target ? plain(o.target) : '', ts = t ? stem(t) : '';
+      var i;
+      for (i = 0; i < variants.length; i++) {
+        var v = variants[i];
+        if (stem(v.heard) === hs && (!t || !v.target || stem(v.target) === ts)) { out.push({ id: o.id, word: h, kind: 'variant', label: v.label || 'another version', target: o.target || null }); return; }
       }
+      if (hasTr) {
+        // aligned: the verse word and the heard word sit in the same differing stretch of the two translations
+        for (i = 0; i < pairs.length; i++) {
+          if (pairs[i].other.indexOf(hs) >= 0 && pairs[i].own.indexOf(hs) < 0 && (!ts || pairs[i].own.indexOf(ts) >= 0)) { out.push({ id: o.id, word: h, kind: 'translation', translation: other, target: o.target || null }); return; }
+        }
+        if (otherStems[hs] && !ownStems[hs] && h.length > 2) { out.push({ id: o.id, word: h, kind: 'translation', translation: other, target: o.target || null }); return; }
+      }
+      if (o.type === 'sub' && t && sameStem(h, t) && !soundsAlike(h, t)) out.push({ id: o.id, word: h, kind: 'form', target: o.target });
     });
     return out;
+  }
+
+  // ---- Wrong-verse detection -------------------------------------------------------------------------------------------
+  /** word-order-aware overlap 0..1: 2*LCS/(|a|+|b|) on normalized words (fillers dropped from the heard side) */
+  function similarity(transcript, text) {
+    var a = normalize(transcript, { dropFillers: true }), b = normalize(text);
+    return (a.length + b.length) ? round(2 * lcsLength(a, b) / (a.length + b.length)) : 0;
+  }
+  /**
+   * When a strict attempt is far off the card (similarity < failBelow), look for a verse in corpus ([{ref, text, translation}])
+   * that matches much better (>= matchMin and at least margin above the card). Returns {ref, translation, similarity, targetSimilarity} or null.
+   */
+  function findWrongVerse(transcript, target, corpus, opts) {
+    opts = opts || {};
+    var failBelow = opts.failBelow != null ? opts.failBelow : 0.5, matchMin = opts.matchMin != null ? opts.matchMin : 0.7;
+    var margin = opts.margin != null ? opts.margin : 0.2, minWords = opts.minWords != null ? opts.minWords : 4;
+    var A = normalize(transcript, { dropFillers: true });
+    if (A.length < minWords || !target) return null;
+    var tt = normalize(target.text), ts = (A.length + tt.length) ? 2 * lcsLength(A, tt) / (A.length + tt.length) : 0;
+    if (ts >= failBelow) return null;
+    var tref = String(target.ref || '').toLowerCase(), ttext = tt.join(' '), best = null, seen = {};
+    (corpus || []).forEach(function (v) {
+      if (!v || !v.text || !v.ref) return;
+      var r = String(v.ref).toLowerCase();
+      if (r === tref || seen[r]) return;
+      var B = normalize(v.text);
+      if (!B.length || B.join(' ') === ttext) return;
+      seen[r] = true;
+      var sim = 2 * lcsLength(A, B) / (A.length + B.length);
+      if (!best || sim > best.similarity) best = { ref: v.ref, translation: v.translation || '', similarity: sim };
+    });
+    if (!best || best.similarity < matchMin || best.similarity - ts < margin) return null;
+    return { ref: best.ref, translation: best.translation, similarity: round(best.similarity), targetSimilarity: round(ts) };
   }
 
   /** Count errors given a list/Set of overridden op ids ("recognizer error" taps). */
@@ -301,7 +381,7 @@
   return {
     normalize: normalize, normalizeWord: normalizeWord, numberToWords: numberToWords,
     lcsLength: lcsLength, gradeLoose: gradeLoose, diffWords: diffWords,
-    summarize: summarize, gradeStrict: gradeStrict, translationNotes: translationNotes, soundsAlike: soundsAlike, isNoise: isNoise,
+    summarize: summarize, gradeStrict: gradeStrict, translationNotes: translationNotes, stem: stem, sameStem: sameStem, similarity: similarity, findWrongVerse: findWrongVerse, soundsAlike: soundsAlike, isNoise: isNoise,
     firstLetterHint: firstLetterHint, cleanPastedText: cleanPastedText
   };
 });

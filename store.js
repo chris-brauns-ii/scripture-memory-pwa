@@ -87,7 +87,9 @@
     silenceMs: 1500, lang: 'en-US',
     engine: 'webspeech',                           // 'webspeech' | 'whisper'
     whisperModel: 'Xenova/whisper-tiny.en',
-    strictAsr: 'whisper',                          // Review/Endless grading: 'whisper' | 'either' | 'webspeech'
+    strictAsr: 'either',                           // Review/Endless grading: 'either' (default since sm-v25) | 'whisper' | 'webspeech'
+    strictAsrChosen: false,                        // true once the user picks a policy in Settings (then migrations leave it alone)
+    settingsVer: 25,
     strictModel: 'Xenova/whisper-base.en',         // model used to re-read the attempt clip
     correctRepeats: 3, blockMode: 'stay',          // 'stay' on a card until its day is done | 'cycle'
     autoAdvanceMs: 1800, autoListen: true,
@@ -96,8 +98,21 @@
     saveClips: true                                // debug log: keep a short audio clip of each spoken attempt
   };
 
+  /**
+   * One-time settings migrations. sm-v25: the old default policy 'whisper' becomes 'either' unless the user picked it explicitly.
+   * Older saves stored the whole settings object, so a stored 'whisper' is usually just the old default.
+   */
+  function migrateSettings(saved) {
+    var s = Object.assign({}, saved || {}), changed = false;
+    if (!(s.settingsVer >= 25)) {
+      if (s.strictAsr === 'whisper' && !s.strictAsrChosen) { s.strictAsr = 'either'; changed = true; }
+      s.settingsVer = 25; changed = true;
+    }
+    return { settings: s, changed: changed };
+  }
+
   var Store = {
-    DEFAULTS: DEFAULTS, LEGACY_FLAG: LEGACY_FLAG, LEGACY_ITEMS: LEGACY_ITEMS,
+    DEFAULTS: DEFAULTS, migrateSettings: migrateSettings, LEGACY_FLAG: LEGACY_FLAG, LEGACY_ITEMS: LEGACY_ITEMS,
     userKey: userKey, adoptLegacy: adoptLegacy, hasLegacyValue: hasLegacyValue,
     setUser: function (uid) { currentUid = uid || null; return currentUid; },
     userId: function () { return currentUid; },
@@ -112,7 +127,14 @@
     saveLog: function (l, demo) { return set(k(demo ? 'demo.log' : 'log'), l); },
     loadEndlessResume: function (demo) { var key = k(demo ? 'demo.endless.resume' : 'endless.resume'); return key ? get(key, null) : null; },
     saveEndlessResume: function (id, demo) { return set(k(demo ? 'demo.endless.resume' : 'endless.resume'), id); },
-    loadSettings: function () { var key = k('settings'); return Object.assign({}, DEFAULTS, key ? get(key, {}) : {}); },
+    loadSettings: function () {
+      var key = k('settings'); if (!key) return Object.assign({}, DEFAULTS);
+      var raw = get(key, null);
+      if (!raw) return Object.assign({}, DEFAULTS);
+      var m = migrateSettings(raw);
+      if (m.changed) set(key, m.settings);
+      return Object.assign({}, DEFAULTS, m.settings);
+    },
     saveSettings: function (s) { return set(k('settings'), s); },
     clearAll: function () {
       // Only this user's keys (and a leftover un-keyed debug fallback if we are mid-migration). Other users stay put.

@@ -1,10 +1,12 @@
 /* Cloud sync e2e: two fresh headless-Chrome "devices" against the live Supabase project, signed in as a throw-away test user.
-   Usage: SM_E2E_EMAIL=... SM_E2E_PASSWORD=... SM_E2E_UID=... node tests/e2e-cloud.js [url]
-   Create the user beforehand and delete it afterwards (see README). Verifies sync, idempotency, offline queueing, LWW, verses-from-table. */
+   Usage: SM_E2E_UID=... SM_E2E_SIGNUP_LINK=... SM_E2E_MAGIC_LINK=... node tests/e2e-cloud.js [url]
+   Create throw-away users and ConfirmationURLs beforehand (token hash in auth.one_time_tokens, same value as ?token=) and delete them afterwards.
+   Verifies paste-link sign-in (signup + magiclink + #access_token), plus sync, idempotency, offline queueing, LWW, verses-from-table. */
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const URL_ = process.argv[2] || 'http://127.0.0.1:8765/index.html';
-const EMAIL = process.env.SM_E2E_EMAIL, PW = process.env.SM_E2E_PASSWORD;
+const EMAIL = process.env.SM_E2E_EMAIL;
+const SIGNUP_LINK = process.env.SM_E2E_SIGNUP_LINK, MAGIC_LINK = process.env.SM_E2E_MAGIC_LINK;
 const CHROME = ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(p => fs.existsSync(p));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let fails = 0;
@@ -45,32 +47,52 @@ const wipe = dev => dev.ev(`(async()=>{ const c = Cloud._dev.client(), f = ${JSO
   ok(await A.ev('Cloud.state().status') === 'signedOut', 'A: starts signed out');
   await A.ev('window.__sm.setTab("settings")');
   await A.ev('document.querySelector("#tabs [data-tab=settings]").click()');
-  ok(await A.ev('!!document.querySelector("#cloud-email") && /Email me a code/.test(document.querySelector("#cloud-send").textContent)'), 'A: Settings shows email field + "Email me a code"');
+  ok(await A.ev('!!document.querySelector("#cloud-email") && /Email me a link/.test(document.querySelector("#cloud-send").textContent) && !!document.querySelector("#cloud-paste")'), 'A: Settings shows email field, "Email me a link", and a paste-link field');
   await A.ev('(()=>{ document.querySelector("#cloud-email").value="not-an-email"; document.querySelector("#cloud-send").click(); })()');
   await sleep(300);
   ok(await A.ev('/valid email/i.test(document.querySelector("#cloud-msg").textContent)'), 'A: bad email is rejected with a message (nothing sent)');
-  // code-entry state (as if a code had been requested), wrong code is refused
+  await A.ev('(()=>{ document.querySelector("#cloud-paste").value="not a link"; document.querySelector("#cloud-verify").click(); })()');
+  await sleep(300);
+  ok(await A.ev('/does not look like a sign-in link/i.test(document.querySelector("#cloud-msg").textContent)'), 'A: a junk paste is refused locally');
+  // pending state (as if a link had been requested): paste field + 6-digit fallback, wrong code is refused
   await A.ev('localStorage.setItem("sm.cloud.pending", JSON.stringify({email:"nobody@example.com", at: Date.now()}))');
   await A.open();
   await A.ev('document.querySelector("#tabs [data-tab=settings]").click()');
-  ok(await A.ev('!!document.querySelector("#cloud-code") && document.querySelector("#cloud-code").getAttribute("autocomplete")==="one-time-code" && document.querySelector("#cloud-code").inputMode==="numeric"'), 'A: pending code state shows a numeric one-time-code field after a reload');
-  await A.ev('(()=>{ document.querySelector("#cloud-code").value="12"; document.querySelector("#cloud-verify").click(); })()');
+  ok(await A.ev('!!document.querySelector("#cloud-paste") && !!document.querySelector("#cloud-code") && document.querySelector("#cloud-code").getAttribute("autocomplete")==="one-time-code" && /Send a new link/.test(document.querySelector("#cloud-resend").textContent)'), 'A: pending state shows paste-link field, 6-digit fallback, and "Send a new link"');
+  await A.ev('(()=>{ document.querySelector("#cloud-paste").value=""; document.querySelector("#cloud-code").value="12"; document.querySelector("#cloud-verify").click(); })()');
   await sleep(300);
   ok(await A.ev('/6-digit/i.test(document.querySelector("#cloud-msg").textContent)'), 'A: a short code is refused locally');
-  await A.ev('(()=>{ document.querySelector("#cloud-code").value="123456"; document.querySelector("#cloud-verify").click(); })()');
+  await A.ev('(()=>{ document.querySelector("#cloud-paste").value=""; document.querySelector("#cloud-code").value="123456"; document.querySelector("#cloud-verify").click(); })()');
   ok(await A.waitFor('/wrong or has expired|invalid|expired/i.test(document.querySelector("#cloud-msg").textContent)', 15000), 'A: a wrong 6-digit code is refused by the server (verifyOtp type email)');
-  ok(await A.ev('Cloud.state().status') === 'codeSent', 'A: still waiting for a code, not signed in');
+  ok(await A.ev('Cloud.state().status') === 'codeSent', 'A: still waiting for a link, not signed in');
   await A.ev('document.querySelector("#cloud-cancel").click()');
   ok(await A.ev('!!document.querySelector("#cloud-email")'), 'A: "Use a different email" returns to the email form');
 
-  const mkRec = (suffix, extra) => `(()=>{ const t = Date.now() - 10*60000; return Object.assign({ id: 'e2e${suffix}'+Math.random().toString(36).slice(2,6), ts: new Date(t).toISOString(), tsMs: t, session: 'e2e', appVersion: 'sm-v20', demo: false,
+  // ---- paste a default ConfirmationURL (type=signup), then a finished-redirect #access_token URL
+  await A.ev('document.querySelector("#tabs [data-tab=settings]").click()');
+  await A.ev(`(()=>{ document.querySelector("#cloud-paste").value=${JSON.stringify(SIGNUP_LINK)}; document.querySelector("#cloud-verify").click(); })()`);
+  ok(await A.waitFor('Cloud.state().status === "signedIn" && Cloud.state().email === "sm-v21-signup@example.com"', 20000), 'A: pasting a signup ConfirmationURL signs in (verifyOtp token_hash)');
+  const hashUrl = await A.ev(`(async()=>{ const s = await Cloud._dev.client().auth.getSession(); const t = s.data.session; if (!t) return ''; return location.origin + location.pathname + '#access_token=' + encodeURIComponent(t.access_token) + '&refresh_token=' + encodeURIComponent(t.refresh_token) + '&token_type=bearer&type=signup'; })()`);
+  ok(!!hashUrl && hashUrl.indexOf('access_token=') >= 0, 'A: got a session from the pasted signup link');
+  // setSession paste is tested on a fresh "device" while this session is still valid (signing out can revoke the refresh token)
+  const S = await device('S');
+  await S.open();
+  await S.ev('document.querySelector("#tabs [data-tab=settings]").click()');
+  const setSess = await S.ev(`(async (u) => { await Cloud.pasteLink(u); const s = Cloud.state(); return { status: s.status, email: s.email, error: s.error }; })(${JSON.stringify(hashUrl)})`);
+  ok(setSess && setSess.status === 'signedIn' && setSess.email === 'sm-v21-signup@example.com', 'S: pasting a redirect URL with #access_token/#refresh_token signs in a second device (setSession)' + (setSess && setSess.error ? ' [' + setSess.error + ']' : ''));
+  S.close();
+  await A.ev('window.confirm = () => true; Cloud.signOut()');
+  ok(await A.waitFor('Cloud.state().status === "signedOut"', 8000), 'A: signed out before the magic-link / sync tests');
+
+  const mkRec = (suffix, extra) => `(()=>{ const t = Date.now() - 10*60000; return Object.assign({ id: 'e2e${suffix}'+Math.random().toString(36).slice(2,6), ts: new Date(t).toISOString(), tsMs: t, session: 'e2e', appVersion: 'sm-v21', demo: false,
     cardId: 'lib-proverbs-25-28', ref: 'Proverbs 25:28', translation: 'NIV', kind: 'review', engine: 'webspeech', transcript: 'like a city whose walls are broken through', refText: 'x', decision: { pass: true, why: 'ok' }, clip: { status: 'recorded' } }, ${extra}); })()`;
   // an attempt (with a clip) recorded while signed out: it must be backfilled on first sign-in
   const preId = await A.ev(`(async()=>{ const r = ${mkRec('pre', '{}')}; await DebugLog.add(r, Promise.resolve({ blob: new Blob([new Uint8Array(1500).fill(9)], { type: 'audio/mp4' }), mime: 'audio/mp4', ms: 1000 })); return r.id; })()`);
 
-  // ---- real sign-in (password for the throw-away user; same session machinery as the emailed code)
-  const si = await A.ev(`Cloud._dev.passwordSignIn(${JSON.stringify(EMAIL)}, ${JSON.stringify(PW)}).then(r => r.error ? String(r.error.message) : 'ok')`);
-  ok(si === 'ok', 'A: signed in as the test user (' + si + ')');
+  // ---- real sign-in by pasting a default magic-link ConfirmationURL (type=magiclink)
+  await A.ev('document.querySelector("#tabs [data-tab=settings]").click()');
+  await A.ev(`(()=>{ document.querySelector("#cloud-paste").value=${JSON.stringify(MAGIC_LINK)}; document.querySelector("#cloud-verify").click(); })()`);
+  ok(await A.waitFor('Cloud.state().status === "signedIn" && Cloud.state().email === "sm-v21-magic@example.com"', 20000), 'A: pasting a magiclink ConfirmationURL signs in (verifyOtp token_hash)');
   ok(await A.waitFor('Cloud.state().status === "signedIn" && !!Cloud.state().lastSync', 30000), 'A: signed-in state + first sync finished');
   ok(await A.waitFor('/Signed in as/.test(document.querySelector("#cloudbox").textContent) && !!document.querySelector("#cloud-signout")', 5000), 'A: Settings shows signed-in state and Sign out');
   ok(await A.ev('Cloud.state().error') === null, 'A: first sync had no errors (' + (await A.ev('Cloud.state().error')) + ')');
@@ -124,12 +146,16 @@ const wipe = dev => dev.ev(`(async()=>{ const c = Cloud._dev.client(), f = ${JSO
   r1 = await rows(A);
   ok(r1.length === 5 && !!byRec(offId) && /\.webm$/.test(byRec(offId).audio_clip_url), 'A: back online, the queued attempt + clip uploaded exactly once');
 
-  // ---- device B: fresh install, sign in, receive progress
+  const sessUrl = await A.ev(`(async()=>{ const s = await Cloud._dev.client().auth.getSession(); const t = s.data.session; if (!t) return ''; return location.origin + location.pathname + '#access_token=' + encodeURIComponent(t.access_token) + '&refresh_token=' + encodeURIComponent(t.refresh_token) + '&token_type=bearer&type=magiclink'; })()`);
+  ok(!!sessUrl && sessUrl.indexOf('access_token=') >= 0, 'A: session still available to hand to device B');
+
+  // ---- device B: fresh install, sign in by pasting the #access_token URL, receive progress
   const B = await device('B');
   await B.open();
   ok(await B.ev('window.__sm.state().cards.find(c=>c.id===' + JSON.stringify(await A.ev('window.__e2eCard')) + ').reviewCount') === 0, 'B: fresh device starts with default cards');
-  const sb = await B.ev(`Cloud._dev.passwordSignIn(${JSON.stringify(EMAIL)}, ${JSON.stringify(PW)}).then(r => r.error ? String(r.error.message) : 'ok')`);
-  ok(sb === 'ok', 'B: signed in');
+  await B.ev('document.querySelector("#tabs [data-tab=settings]").click()');
+  await B.ev(`(()=>{ document.querySelector("#cloud-paste").value=${JSON.stringify(sessUrl)}; document.querySelector("#cloud-verify").click(); })()`);
+  ok(await B.waitFor('Cloud.state().status === "signedIn" && Cloud.state().email === "sm-v21-magic@example.com"', 20000), 'B: signed in by pasting A\'s #access_token session URL');
   const cardId = await A.ev('window.__e2eCard');
   ok(await B.waitFor(`window.__sm.state().cards.find(c=>c.id===${JSON.stringify(cardId)}).reviewCount === 41`, 30000), 'B: progress made on A arrived on B');
   ok(await B.ev('window.__sm.state().cards.length') === 195 && await B.ev('window.__sm.state().cards.find(c=>c.id==="lib-psalm-49-5").ref') === 'Psalm 49:5', 'B: still 195 cards, card 31 is Psalm 49:5');

@@ -206,9 +206,106 @@
     return { cards: next, changed: changed, added: res.added, renamed: res.renamed, updated: n };
   }
 
+
+  // ---------- sign-in link paste (default emails contain only {{ .ConfirmationURL }}, not a 6-digit code) ----------
+  var LINK_TYPES = { signup: 1, magiclink: 1, email: 1, recovery: 1, invite: 1, email_change: 1 };
+  function decodeComp(s) {
+    try { return decodeURIComponent(String(s).replace(/\+/g, ' ')); } catch (e) { return String(s); }
+  }
+  function parseQuery(qs) {
+    var o = {}, i, k, v;
+    String(qs || '').replace(/^\?/, '').split('&').forEach(function (p) {
+      if (!p) return;
+      i = p.indexOf('=');
+      k = decodeComp(i < 0 ? p : p.slice(0, i));
+      v = decodeComp(i < 0 ? '' : p.slice(i + 1));
+      o[k] = v;
+    });
+    return o;
+  }
+  function trimUrl(u) { return String(u || '').replace(/[.,;:)\]}>'"]+$/, ''); }
+  function urlsIn(text) {
+    var out = [], re = /https?:\/\/[^\s<>"'{}|\\^`\[\]]+/g, m;
+    while ((m = re.exec(text))) out.push(trimUrl(m[0].replace(/&amp;/g, '&')));
+    return out;
+  }
+  function firstHash(text) {
+    var i = text.lastIndexOf('#');
+    return i >= 0 ? parseQuery(text.slice(i + 1)) : {};
+  }
+  /** Order of verifyOtp types to try for a ConfirmationURL. The URL's type is tried first; `email` is the current official type and searches both token columns; signup/magiclink remain in the list because default templates still use them. */
+  function typesToTry(type) {
+    var t = String(type || '').toLowerCase(), out = [], seen = {};
+    function add(x) { if (x && LINK_TYPES[x] && !seen[x]) { seen[x] = 1; out.push(x); } }
+    add(t); add('email'); add('magiclink'); add('signup'); add('recovery'); add('invite'); add('email_change');
+    return out;
+  }
+  function fromParams(q, hash) {
+    q = q || {}; hash = hash || {};
+    if (hash.access_token && hash.refresh_token) return { kind: 'session', access_token: hash.access_token, refresh_token: hash.refresh_token };
+    if (q.access_token && q.refresh_token && !q.token) return { kind: 'session', access_token: q.access_token, refresh_token: q.refresh_token };
+    var tok = q.token || q.token_hash || hash.token || hash.token_hash;
+    var typ = (q.type || hash.type || '').toLowerCase();
+    var isVerify = /\/auth\/v1\/verify(?:\?|$|#)/.test(String(q._url || ''));
+    if (tok && (isVerify || LINK_TYPES[typ] || !typ)) {
+      return { kind: 'token_hash', token_hash: tok, type: LINK_TYPES[typ] ? typ : 'email', redirect_to: q.redirect_to || hash.redirect_to || null };
+    }
+    if (q.code && !tok) return { kind: 'pkce', code: q.code };
+    return null;
+  }
+  function parseOneUrl(u) {
+    u = trimUrl(u);
+    var hash = {}, q = {}, pathq = u.split('#');
+    hash = parseQuery(pathq[1] || '');
+    var base = pathq[0], qi = base.indexOf('?');
+    q = qi >= 0 ? parseQuery(base.slice(qi + 1)) : {};
+    q._url = u;
+    // a page that wraps the ConfirmationURL, e.g. ?confirmation_url=https://.../verify?token=...
+    var nested = q.confirmation_url || q.confirmationUrl;
+    if (nested && /^https?:/i.test(nested)) {
+      var inner = parseOneUrl(nested);
+      if (inner) return inner;
+    }
+    return fromParams(q, hash);
+  }
+  /**
+   * Read a pasted ConfirmationURL, a finished redirect (hash tokens), or a PKCE ?code= URL.
+   * GoTrue's GET /auth/v1/verify?token=... uses that `token` as the token hash (it assigns TokenHash = Token).
+   */
+  function parseSignInLink(text) {
+    var raw = String(text || '').trim();
+    if (!raw) return { kind: 'invalid', reason: 'Paste the sign-in link from the email.' };
+    var digits = raw.replace(/\s+/g, '');
+    if (/^\d{6,10}$/.test(digits)) return { kind: 'otp', token: digits };
+    raw = raw.replace(/^[<\s]+|[>\s]+$/g, '').replace(/&amp;/g, '&');
+    var found = urlsIn(raw), i, p, firstInvalid = null;
+    // Prefer a verify URL or a hash-session URL over a bare Site URL that happened to be in the same paste
+    var ranked = found.slice().sort(function (a, b) {
+      function score(u) {
+        if (/\/auth\/v1\/verify/i.test(u)) return 0;
+        if (/access_token=/.test(u)) return 1;
+        if (/[?&]code=/.test(u)) return 2;
+        return 3;
+      }
+      return score(a) - score(b);
+    });
+    for (i = 0; i < ranked.length; i++) {
+      p = parseOneUrl(ranked[i]);
+      if (p && p.kind !== 'invalid') return p;
+    }
+    // bare query or hash, or the whole string is a URL-encoded ConfirmationURL
+    p = parseOneUrl(raw);
+    if (p && p.kind !== 'invalid') return p;
+    p = fromParams(parseQuery(raw), firstHash(raw));
+    if (p) return p;
+    return { kind: 'invalid', reason: 'That does not look like a sign-in link. Long-press the link in the email, copy it, and paste it here.' };
+  }
+
+
   return {
     SETTLE_MS: SETTLE_MS, hashOf: hashOf, stable: stable, attemptUuid: attemptUuid, extFor: extFor, clipPath: clipPath,
     isSettled: isSettled, planFlush: planFlush, markSent: markSent, markFailed: markFailed, trimState: trimState, attemptRow: attemptRow, isAlreadyThere: isAlreadyThere,
-    baseStamp: baseStamp, cardHash: cardHash, track: track, mergeCards: mergeCards, libraryFromRows: libraryFromRows, applyVerses: applyVerses
+    baseStamp: baseStamp, cardHash: cardHash, track: track, mergeCards: mergeCards, libraryFromRows: libraryFromRows, applyVerses: applyVerses,
+    parseSignInLink: parseSignInLink, typesToTry: typesToTry
   };
 });

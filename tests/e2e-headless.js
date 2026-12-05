@@ -411,7 +411,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
 
 
 
-  // ================= debug log (sm-v20) =================
+  // ================= debug log (sm-v21) =================
   const pyCheck = (file) => require('node:child_process').execFileSync('python3', ['-c', 'import zipfile,sys,json;z=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;print(json.dumps(z.namelist()))', file]).toString().trim();
   const DBG = 'window.__sm.debug', DL = 'DebugLog';
   const records = async () => JSON.parse(await ev(`${DL}.buildExport({}).then(async x=>JSON.stringify(DebugLog.readZip(x.bytes).filter(f=>f.name==='attempts.json').map(f=>JSON.parse(new TextDecoder().decode(f.data)).attempts)[0]))`));
@@ -427,7 +427,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
     const r0 = real[0];
     const need = ['id', 'ts', 'cardId', 'ref', 'translation', 'kind', 'stage', 'engine', 'refText', 'transcript', 'interim', 'score', 'thresholds', 'decision', 'overrides', 'hint', 'typed', 'durations', 'appVersion', 'userAgent', 'clip', 'session'];
     ok(need.every(k => k in r0), 'debug log: a record has every field (' + need.filter(k => !(k in r0)).join(',') + ' missing)');
-    ok(r0.appVersion === 'sm-v20' && /HeadlessChrome|Chrome/.test(r0.userAgent), 'debug log: app version and user agent are recorded');
+    ok(r0.appVersion === 'sm-v21' && /HeadlessChrome|Chrome/.test(r0.userAgent), 'debug log: app version and user agent are recorded');
     ok(r0.decision.pass === true && r0.thresholds.mode === 'strict' && r0.score.errors === 0 && r0.final && r0.final.pass === true && r0.committed === true, 'debug log: strict decision, thresholds, score and committed outcome recorded');
     ok(r0.interim.length >= 1 && r0.durations.listenMs > 0 && r0.durations.firstResultMs > 0 && r0.durations.timeToResultMs > 0, 'debug log: interim transcripts and listen / result timings recorded');
     ok(r0.clip.stored === true && r0.clip.bytes > 500 && /webm|mp4|ogg/.test(r0.clip.mime) && r0.clip.status === 'recorded', 'debug log: the fake mic clip is linked to the record (' + r0.clip.bytes + ' bytes, ' + r0.clip.mime + ')');
@@ -491,7 +491,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   await sleep(300);
 
   // 4) export: zip has attempts.json, attempts.csv, audio/<timestamp>_<ref>.<ext>; python's zipfile (CRC-checked) opens it
-  const exp = await ev(`DebugLog.buildExport({appVersion:'sm-v20'}).then(x=>({name:x.name,files:x.files,attempts:x.attempts,clips:x.clips,b64:btoa(String.fromCharCode(...x.bytes))}))`);
+  const exp = await ev(`DebugLog.buildExport({appVersion:'sm-v21'}).then(x=>({name:x.name,files:x.files,attempts:x.attempts,clips:x.clips,b64:btoa(String.fromCharCode(...x.bytes))}))`);
   fs.mkdirSync('/tmp/sm-debug-e2e', { recursive: true });
   const zipPath = '/tmp/sm-debug-e2e/' + exp.name;
   fs.writeFileSync(zipPath, Buffer.from(exp.b64, 'base64'));
@@ -653,7 +653,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   await sleep(200);
   ok(await ev('window.__sm.state().cards.find(c=>c.id==="e2e-noise").blockReps') === 11, 'noise: a real recitation still counts as a rep');
 
-  // ================= sm-v20: sound-alikes, translation notes, Whisper grading, clip heuristic =================
+  // ================= sm-v21: sound-alikes, translation notes, Whisper grading, clip heuristic =================
   await ev(`(()=>{ if (window.__RealMR) window.MediaRecorder = window.__RealMR; const sm=window.__sm; sm.debug.clipState.off=false; sm.debug.clipState.reason=''; sm.debug.clipState.suspects=0; sm.state().settings.saveClips=true; sm.state().settings.autoListen=false; const cs=sm.state().cards; cs.forEach(c=>{ if (c.phase !== 'review') { c.phase='review'; c.due='2099-12-01'; } }); Store.saveCards(cs,false); })()`);
   const openCard = (ref) => ev(`(()=>{ const sm=window.__sm, t=sm.state(); const c=t.cards.find(x=>x.ref===${JSON.stringify(ref)}); t.study.cardId=c.id; t.study.endless=false; t.study.free=false; t.study.correction=null; t.study.result=null; t.study.mode='idle'; t.study.hint=0; t.study.inSession=true; sm.setTab('study'); return c.text; })()`);
   // accepted sound-alike: passes, shown as accepted, still on screen long enough to read
@@ -775,7 +775,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   }
 
   ok(await ev('document.fonts.ready.then(()=>document.fonts.check("16px Newsreader") && document.fonts.check("16px Vollkorn") && document.fonts.check("16px Hanken Grotesk"))'), 'self-hosted Newsreader, Vollkorn and Hanken Grotesk are loaded');
-  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v20"))'), 'service worker cache is sm-v20 (includes fonts)');
+  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v21"))'), 'service worker cache is sm-v21 (includes fonts)');
   ok(errors.length === 0, 'no JS errors/console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(fails ? `\n${fails} FAILED` : '\nAll e2e checks passed');
   ws.close(); ch.kill(); await sleep(300); try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}

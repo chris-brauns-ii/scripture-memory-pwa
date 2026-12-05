@@ -1,6 +1,6 @@
 /* cloud.js — optional Supabase sync. The app works fully without it (signed out, offline, or if supabase-js failed to load).
    Signed in, it: (1) uploads every debug attempt + its audio clip, (2) syncs card progress across devices (last write wins per card),
-   (3) reads the verse list from public.verses. Sign-in is an emailed 6-digit code (verifyOtp), so it works inside the home-screen app.
+   (3) reads the verse list from public.verses. Sign-in uses the default emailed link: paste it into the app (verifyOtp token_hash), which works inside the home-screen app. A 6-digit code is also accepted if the email includes one.
    All decisions live in syncmerge.js (unit-tested); this file only does I/O and never throws into the UI. */
 (function () {
   'use strict';
@@ -94,7 +94,7 @@
       var h = String(location.hash || '');
       if (/error_description=/.test(h)) {
         var m = /error_description=([^&]+)/.exec(h);
-        st.msg = 'Sign-in link problem: ' + decodeURIComponent((m && m[1] || '').replace(/\+/g, ' ')) + '. Request a new code instead.';
+        st.msg = 'Sign-in link problem: ' + decodeURIComponent((m && m[1] || '').replace(/\+/g, ' ')) + '. Request a new link and paste it here.';
         try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
       }
     } catch (e) { st.available = false; st.error = errText(e); }
@@ -103,7 +103,7 @@
     email = String(email || '').trim().toLowerCase();
     if (!sb) return setState({ error: 'Sync is not available in this browser.' });
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return setState({ error: 'Enter a valid email address.', msg: '' });
-    if (Date.now() - lastSentAt < 60000 && st.pendingEmail === email) return setState({ error: 'A code was just sent. You can ask for another in a minute.', msg: '' });
+    if (Date.now() - lastSentAt < 60000 && st.pendingEmail === email) return setState({ error: 'A link was just sent. You can ask for another in a minute. The built-in mailer only sends a few emails an hour.', msg: '' });
     setState({ busy: true, error: null, msg: '' });
     try {
       var o = { shouldCreateUser: true };
@@ -111,21 +111,62 @@
       var r = await sb.auth.signInWithOtp({ email: email, options: o });
       if (r.error) throw r.error;
       lastSentAt = Date.now(); lsSet(K.pending, { email: email, at: lastSentAt });
-      setState({ busy: false, status: 'codeSent', pendingEmail: email, msg: 'Check ' + email + ' for a 6-digit code.' });
+      setState({ busy: false, status: 'codeSent', pendingEmail: email, msg: 'Check ' + email + ' for a sign-in link.' });
     } catch (e) { setState({ busy: false, error: errText(e) }); }
   }
   async function verifyCode(code) {
     code = String(code || '').replace(/\s+/g, '');
     if (!sb || !st.pendingEmail) return setState({ error: 'Request a code first.' });
-    if (!/^\d{6,10}$/.test(code)) return setState({ error: 'Enter the 6-digit code from the email.' });
+    if (!/^\d{6,10}$/.test(code)) return setState({ error: 'Enter the 6-digit code from the email, or paste the sign-in link instead.' });
     setState({ busy: true, error: null, msg: '' });
     try {
       var r = await sb.auth.verifyOtp({ email: st.pendingEmail, token: code, type: 'email' });
-      if (r.error) { var r2 = await sb.auth.verifyOtp({ email: st.pendingEmail, token: code, type: 'signup' }); if (r2.error) throw r.error; }
+      if (r.error) { var r2 = await sb.auth.verifyOtp({ email: st.pendingEmail, token: code, type: 'signup' }); if (r2.error) throw r.error; r = r2; }
+      if (r.data && r.data.session) onSession(r.data.session, 'SIGNED_IN');
       setState({ busy: false });
     } catch (e) { setState({ busy: false, error: errText(e) }); }
   }
   function cancelCode() { lsDel(K.pending); setState({ pendingEmail: null, status: 'signedOut', error: null, msg: '' }); }
+  async function verifyTypes(tokenHash, type) {
+    var last = null, types = SM.typesToTry(type), i, r;
+    for (i = 0; i < types.length; i++) {
+      r = await sb.auth.verifyOtp({ token_hash: tokenHash, type: types[i] });
+      if (!r.error) return r;
+      last = r.error;
+    }
+    throw last || new Error('That sign-in link is invalid or has expired.');
+  }
+  async function pasteLink(text) {
+    var p = SM.parseSignInLink(text);
+    if (!sb) return setState({ error: 'Sync is not available in this browser.' });
+    if (p.kind === 'invalid') return setState({ error: p.reason, msg: '' });
+    if (p.kind === 'otp') return verifyCode(p.token);
+    setState({ busy: true, error: null, msg: '' });
+    try {
+      var r, session = null;
+      if (p.kind === 'session') {
+        r = await sb.auth.setSession({ access_token: p.access_token, refresh_token: p.refresh_token });
+        if (r.error) throw r.error;
+        session = r.data && r.data.session;
+      } else if (p.kind === 'pkce') {
+        r = await sb.auth.exchangeCodeForSession(p.code);
+        if (r.error) throw r.error;
+        session = r.data && r.data.session;
+      } else if (p.kind === 'token_hash') {
+        r = await verifyTypes(p.token_hash, p.type);
+        session = r && r.data && r.data.session;
+      } else {
+        throw new Error('That does not look like a sign-in link.');
+      }
+      if (session) onSession(session, 'SIGNED_IN');
+      setState({ busy: false });
+    } catch (e) {
+      var m = errText(e);
+      if (/code verifier|pkce/i.test(m)) m = 'This kind of link has to be opened in the same browser that requested it. Copy the original link from the email instead, or request a new one and paste that.';
+      else if (/expired|invalid|otp/i.test(m)) m = 'That sign-in link is invalid or has expired. Request a new one and paste it here.';
+      setState({ busy: false, error: m });
+    }
+  }
   async function signOut() {
     clearTimeout(timers.cards);
     try { if (sb) await sb.auth.signOut({ scope: 'local' }); } catch (e) {}
@@ -255,7 +296,7 @@
   var Cloud = window.Cloud = {
     state: function () { return Object.assign({}, st); },
     onChange: function (f) { listeners.push(f); return function () { listeners = listeners.filter(function (x) { return x !== f; }); }; },
-    attach: attach, quiet: quiet, sendCode: sendCode, verifyCode: verifyCode, cancelCode: cancelCode, signOut: signOut, syncNow: function () { return syncNow({ cards: true, verses: true, attempts: true, force: true }); },
+    attach: attach, quiet: quiet, sendCode: sendCode, verifyCode: verifyCode, pasteLink: pasteLink, cancelCode: cancelCode, signOut: signOut, syncNow: function () { return syncNow({ cards: true, verses: true, attempts: true, force: true }); },
     SITE: SITE, URL: URL,
     // test/diagnostic hooks (not used by the UI): a password sign-in for a throw-away test user, and the raw client
     _dev: {

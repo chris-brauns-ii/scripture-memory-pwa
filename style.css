@@ -1176,3 +1176,5 @@ body.in-session #view { padding: 0; }
 .cloud-msg { margin: var(--space-sm) 0 0; min-height: 1.4em; }
 .cloud-msg.err { color: var(--color-error); font-size: var(--text-sm); }
 .srow input[type="email"], .srow input[type="text"] { min-width: 0; width: 100%; grid-column: 1 / -1; }
+
+.srow textarea { min-width: 0; width: 100%; grid-column: 1 / -1; min-height: 4.5em; resize: vertical; }

@@ -44,7 +44,7 @@
   // ---------- debug log (on-device, IndexedDB) ----------
   // One record per recite attempt, written at the same moments the existing results log is. Recording never touches grading,
   // scheduling or the UI: every write is asynchronous, queued and failure-tolerant.
-  var APP_VERSION = 'sm-v20';
+  var APP_VERSION = 'sm-v21';
   var SESSION_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   var VOICE_RMS = 0.02;
   var clipState = { off: false, reason: '', suspects: 0 };   // off: a recorder failure turned clip capture off for this session
@@ -1426,8 +1426,8 @@
   }
   function renderCloud(box) {
     var C = window.Cloud, s = C && C.state();
-    var prevEmail = box.querySelector('#cloud-email'), prevCode = box.querySelector('#cloud-code');
-    var keepEmail = prevEmail ? prevEmail.value : '', keepCode = prevCode ? prevCode.value : '';
+    var prevEmail = box.querySelector('#cloud-email'), prevCode = box.querySelector('#cloud-code'), prevPaste = box.querySelector('#cloud-paste');
+    var keepEmail = prevEmail ? prevEmail.value : '', keepCode = prevCode ? prevCode.value : '', keepPaste = prevPaste ? prevPaste.value : '';
     clear(box);
     if (!C || !s.available) {
       box.appendChild(h('p', { class: 'dim small' }, 'Sync is not available here. Everything still works on this device.'));
@@ -1445,22 +1445,30 @@
         h('button', { class: 'btn primary', id: 'cloud-sync', onclick: function () { C.syncNow(); } }, 'Sync now'),
         h('button', { class: 'btn', id: 'cloud-signout', onclick: function () { if (confirm('Sign out on this device? Your verses and progress stay here.')) C.signOut(); } }, 'Sign out')));
     } else if (s.status === 'codeSent' && s.pendingEmail) {
-      box.appendChild(h('p', { class: 'cloud-who' }, 'A code was sent to ', h('b', null, s.pendingEmail), '.'));
-      var code = h('input', { type: 'text', id: 'cloud-code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '10', pattern: '[0-9]*', placeholder: '123456', 'aria-label': '6-digit code', value: keepCode });
-      var go = function () { C.verifyCode(code.value); };
+      box.appendChild(h('p', { class: 'cloud-who' }, 'A sign-in link was sent to ', h('b', null, s.pendingEmail), '.'));
+      var paste = h('textarea', { id: 'cloud-paste', rows: '3', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'https://…/auth/v1/verify?token=…', 'aria-label': 'Paste the sign-in link', value: keepPaste });
+      var code = h('input', { type: 'text', id: 'cloud-code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '10', pattern: '[0-9]*', placeholder: '123456', 'aria-label': '6-digit code, if the email includes one', value: keepCode });
+      var go = function () { if ((paste.value || '').trim()) C.pasteLink(paste.value); else C.verifyCode(code.value); };
+      paste.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(); } });
       code.addEventListener('keydown', function (e) { if (e.key === 'Enter') go(); });
-      box.appendChild(h('label', { class: 'srow' }, h('span', null, 'Code'), code, h('small', null, 'Type the code here. Do not tap a link in the email: it opens your browser, not this app.')));
+      box.appendChild(h('label', { class: 'srow' }, h('span', null, 'Paste the sign-in link'), paste, h('small', null, 'In Mail, long-press the link, copy it, and paste it here. Do not tap the link: it opens your browser, not this app.')));
+      box.appendChild(h('label', { class: 'srow' }, h('span', null, 'Or a 6-digit code'), code, h('small', null, 'Only if the email includes a code. Default emails do not.')));
       box.appendChild(h('div', { class: 'actions row' },
         h('button', { class: 'btn primary', id: 'cloud-verify', disabled: s.busy, onclick: go }, s.busy ? 'Checking…' : 'Sign in'),
-        h('button', { class: 'btn', id: 'cloud-resend', disabled: s.busy, onclick: function () { C.sendCode(s.pendingEmail); } }, 'Send a new code'),
+        h('button', { class: 'btn', id: 'cloud-resend', disabled: s.busy, onclick: function () { C.sendCode(s.pendingEmail); } }, 'Send a new link'),
         h('button', { class: 'btn', id: 'cloud-cancel', onclick: function () { C.cancelCode(); } }, 'Use a different email')));
     } else {
       box.appendChild(h('p', { class: 'dim small' }, 'Optional. Sign in to back up every attempt and recording, keep your progress in step across your phone and Mac, and load your verses from your Supabase table. Without signing in, everything works on this device exactly as before.'));
       var em = h('input', { type: 'email', id: 'cloud-email', inputmode: 'email', autocomplete: 'email', autocapitalize: 'none', spellcheck: 'false', placeholder: 'you@example.com', 'aria-label': 'Email address', value: keepEmail });
+      var paste0 = h('textarea', { id: 'cloud-paste', rows: '3', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'https://…/auth/v1/verify?token=…', 'aria-label': 'Paste the sign-in link', value: keepPaste });
       var send = function () { C.sendCode(em.value); };
+      var goPaste = function () { C.pasteLink(paste0.value); };
       em.addEventListener('keydown', function (e) { if (e.key === 'Enter') send(); });
+      paste0.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); goPaste(); } });
       box.appendChild(h('label', { class: 'srow' }, h('span', null, 'Email'), em));
-      box.appendChild(h('div', { class: 'actions row' }, h('button', { class: 'btn primary', id: 'cloud-send', disabled: s.busy, onclick: send }, s.busy ? 'Sending…' : 'Email me a code')));
+      box.appendChild(h('div', { class: 'actions row' }, h('button', { class: 'btn primary', id: 'cloud-send', disabled: s.busy, onclick: send }, s.busy ? 'Sending…' : 'Email me a link')));
+      box.appendChild(h('label', { class: 'srow' }, h('span', null, 'Already have the email? Paste the sign-in link'), paste0, h('small', null, 'In Mail, long-press the link, copy it, and paste it here. Do not tap the link: it opens your browser, not this app.')));
+      box.appendChild(h('div', { class: 'actions row' }, h('button', { class: 'btn', id: 'cloud-verify', disabled: s.busy, onclick: goPaste }, s.busy ? 'Checking…' : 'Sign in with the link')));
     }
     box.appendChild(msg);
   }

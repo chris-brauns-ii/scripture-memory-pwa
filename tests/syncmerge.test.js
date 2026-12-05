@@ -216,3 +216,61 @@ test('applyVerses adds new verses, fixes text/ref in place and never touches sch
   const again = M.applyVerses(r.cards, lib, S, '2026-12-05');
   assert.equal(again.changed, false);
 });
+
+// ---------- sign-in link paste ----------
+const SITE = 'https://chris-brauns-ii.github.io/scripture-memory-pwa/';
+const HASH = 'a'.repeat(64);
+const confirmUrl = (type, extra) =>
+  `https://jlljeasdgilcuikwrjfx.supabase.co/auth/v1/verify?token=${HASH}&type=${type}&redirect_to=${encodeURIComponent(SITE)}${extra || ''}`;
+
+test('parseSignInLink: ConfirmationURL token is the token hash (signup and magiclink)', () => {
+  for (const type of ['signup', 'magiclink', 'email']) {
+    const p = M.parseSignInLink(confirmUrl(type));
+    assert.equal(p.kind, 'token_hash');
+    assert.equal(p.token_hash, HASH);
+    assert.equal(p.type, type);
+    assert.equal(p.redirect_to, SITE);
+  }
+});
+test('parseSignInLink: accepts Mail wrapping, encoding, and surrounding text', () => {
+  const u = confirmUrl('signup');
+  assert.equal(M.parseSignInLink('<' + u + '>').token_hash, HASH);
+  assert.equal(M.parseSignInLink('Confirm email address\n' + u + '\nIf you did not ask for this, ignore it.').token_hash, HASH);
+  assert.equal(M.parseSignInLink(u.replace(/&/g, '&amp;')).token_hash, HASH);
+  const wrapped = SITE + '?confirmation_url=' + encodeURIComponent(u);
+  const p = M.parseSignInLink(wrapped);
+  assert.equal(p.kind, 'token_hash'); assert.equal(p.token_hash, HASH); assert.equal(p.type, 'signup');
+  const p2 = M.parseSignInLink('here is the site ' + SITE + ' and the link ' + u);
+  assert.equal(p2.kind, 'token_hash'); assert.equal(p2.type, 'signup');
+});
+test('parseSignInLink: finished redirect with #access_token / refresh_token', () => {
+  const at = 'eyJhbGciOiJIUzI1NiJ9.aaa.sig', rt = 'v1-refresh-token';
+  const u = SITE + '#access_token=' + at + '&refresh_token=' + rt + '&expires_in=3600&token_type=bearer&type=magiclink';
+  const p = M.parseSignInLink(u);
+  assert.equal(p.kind, 'session');
+  assert.equal(p.access_token, at);
+  assert.equal(p.refresh_token, rt);
+  // also as a query (some clients put tokens there) and with surrounding text
+  const q = M.parseSignInLink('Session: ' + SITE + '?access_token=' + at + '&refresh_token=' + rt);
+  assert.equal(q.kind, 'session'); assert.equal(q.refresh_token, rt);
+});
+test('parseSignInLink: PKCE ?code= (only when there is no verify token)', () => {
+  const p = M.parseSignInLink(SITE + '?code=auth-code-123&type=magiclink');
+  assert.equal(p.kind, 'pkce'); assert.equal(p.code, 'auth-code-123');
+  // a verify URL wins over a site URL with a code in the same paste
+  const both = M.parseSignInLink(confirmUrl('magiclink') + ' ' + SITE + '?code=other');
+  assert.equal(both.kind, 'token_hash'); assert.equal(both.type, 'magiclink');
+});
+test('parseSignInLink: a 6-digit code is recognised, empty and junk are invalid', () => {
+  assert.deepEqual(M.parseSignInLink('  123 456  '), { kind: 'otp', token: '123456' });
+  assert.equal(M.parseSignInLink('').kind, 'invalid');
+  assert.equal(M.parseSignInLink('hello there').kind, 'invalid');
+  assert.equal(M.parseSignInLink(SITE).kind, 'invalid');
+});
+test('typesToTry: URL type first, then email, then the other default-template types', () => {
+  assert.deepEqual(M.typesToTry('magiclink').slice(0, 3), ['magiclink', 'email', 'signup']);
+  assert.equal(M.typesToTry('signup')[0], 'signup');
+  assert.equal(M.typesToTry('email')[0], 'email');
+  assert.ok(M.typesToTry('').includes('email') && M.typesToTry('')[0] === 'email' || M.typesToTry('')[0] === 'magiclink');
+  assert.ok(M.typesToTry('email').includes('magiclink') && M.typesToTry('email').includes('signup'));
+});

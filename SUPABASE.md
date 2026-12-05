@@ -2,33 +2,39 @@
 
 Project `jlljeasdgilcuikwrjfx` · `https://jlljeasdgilcuikwrjfx.supabase.co`. The app ships only the **publishable** key (safe in the browser; row-level security does the guarding). Never put the service_role key in this repo.
 
-## One-time dashboard setup (needed for the emailed 6-digit code)
+## Sign-in (default link-only emails)
 
-The app signs in with an emailed code (`verifyOtp`), so the sign-in works inside the home-screen app (a link would open Safari instead). Supabase's default email templates contain only a link. In **Authentication > Emails > Templates**, change BOTH of these so the body contains `{{ .Token }}`:
+The dashboard will not let you edit email templates without custom SMTP, so the app is built for Supabase's default emails, which contain a link and no 6-digit code. Do not set up SMTP just to change that.
 
-* **Magic Link** (used when the account already exists)
-* **Confirm signup** (used the very first time for a new email)
-
-Suggested body for both:
-
-```html
-<h2>Your Scripture Memory code</h2>
-<p>Enter this code in the app:</p>
-<p style="font-size:28px;letter-spacing:6px"><b>{{ .Token }}</b></p>
-<p>It expires in one hour. If you did not ask for it, ignore this email.</p>
-<p style="color:#666">Link instead of a code: <a href="{{ .ConfirmationURL }}">sign in in this browser</a></p>
-```
-
-(The link line is the fallback: it works once the URL settings below are set, but it signs in the browser it opens in, not the home-screen app.)
-
-In **Authentication > URL Configuration**:
+The Site URL and redirect URLs are already set:
 
 * Site URL: `https://chris-brauns-ii.github.io/scripture-memory-pwa/`
-* Redirect URLs: add `https://chris-brauns-ii.github.io/scripture-memory-pwa/` and `https://chris-brauns-ii.github.io/scripture-memory-pwa/**`
+* Redirect URLs: `https://chris-brauns-ii.github.io/scripture-memory-pwa/` and `https://chris-brauns-ii.github.io/scripture-memory-pwa/**`
 
-Then, once you have signed in on a device, optionally switch off **Authentication > Sign In / Providers > Allow new users to sign up**: your account keeps working and strangers cannot create accounts.
+### On the iPhone (home-screen app)
 
-Supabase's built-in mail sender is limited (a few emails per hour, and only to addresses on your Supabase team). That is plenty for one person; add custom SMTP under Authentication > SMTP Settings if you ever need more.
+The home-screen app has its own storage, separate from Safari. Tapping the email link would sign in Safari, not the app.
+
+1. Open the app (relaunch it once if it is still on an older version) and go to Settings > Sync & backup.
+2. Enter your email and tap **Email me a link**.
+3. Open the email in Mail. Long-press the sign-in link, copy it, and return to the app. Do not tap the link.
+4. Paste it into **Paste the sign-in link** and tap **Sign in**.
+
+The pasted URL is the default `{{ .ConfirmationURL }}`, which looks like `https://<project>.supabase.co/auth/v1/verify?token=...&type=signup|magiclink|email&redirect_to=...`. GoTrue uses that `token` query parameter as the token hash. The app calls `verifyOtp({ token_hash, type })` and tries the type from the URL, then `email`, then `magiclink` and `signup`. If you accidentally opened the link in a browser and copy the address bar after the redirect (`#access_token` / `#refresh_token`), paste that instead: the app calls `setSession`. A `?code=` URL is also accepted, but only if this same app requested the link (PKCE).
+
+A 6-digit code field is still there in case a later email includes `{{ .Token }}`. Default emails do not.
+
+### On the Mac (Chrome or Safari)
+
+You can paste the link the same way. Or tap/click the link in the email: it opens the site and `detectSessionInUrl` signs in that browser. That signed-in browser is not the same as the iPhone home-screen app; paste the link there too if you want the app on the phone signed in.
+
+### After you are signed in on both devices
+
+Optionally switch off **Authentication > Sign In / Providers > Allow new users to sign up** so strangers cannot create accounts. Your account keeps working.
+
+### Mailer limits
+
+Supabase's built-in mailer allows only a few emails an hour, and only to addresses on your Supabase team. Wait at least a minute between requests, and do not tap "Send a new link" repeatedly. Custom SMTP is not required.
 
 ## Tables (all row-level-security protected)
 
@@ -57,7 +63,7 @@ create policy "card_state update own" on public.card_state for update to authent
 
 ## How sync behaves
 
-* **Signed out / offline**: the app is unchanged. Nothing leaves the device.
+* **Signed out / offline**: the app is unchanged. Nothing leaves the device. Sign-in is a pasted email link (or a 6-digit code if the email includes one).
 * **Attempts**: once an attempt record is 90 seconds old (so word overrides have settled) it is uploaded: clip first (`attempt-audio/<uid>/<uuid>.<ext>`), then the row (`ON CONFLICT DO NOTHING`). The row id is derived from the user id and the on-device record id, so a retry can never duplicate. Failures retry with 30 s, 60 s, ... (max 1 h) backoff; the queue survives restarts. Attempts recorded before first sign-in are backfilled. Demo-mode attempts never upload. Attempts on custom cards (not in `public.verses`) upload with `verse_id` null.
 * **Progress**: each card has a last-changed time kept on the device; on every sync the newer side wins per card (ties go to the server). A never-touched library card is not uploaded. A new device downloads progress it does not have. Deleting a custom card is synced as a tombstone.
 * **Verses**: when signed in the app reads `public.verses` (cached on the device, bundled `library-verses.js` is the offline fallback). Add or fix a verse with SQL and every signed-in device picks it up on its next sync; schedule and history are never touched. A verse with id `lib-foo` that already exists on the device is updated in place (ref, text, translation, notes, card number).

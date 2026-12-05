@@ -51,7 +51,7 @@ test('wrong verse: never fires on a pass, a near miss, or noise, and never names
   }
   const faint = DB.find(x => x.ref === 'Psalm 49:5' && /should I faint/i.test(x.transcript));
   assert.equal(G.findWrongVerse(faint.transcript, card('Psalm 49:5'), CORPUS), null, 'one wrong word is not a wrong verse');
-  assert.equal(G.findWrongVerse('o god you are', card('Psalm 49:5'), CORPUS), null, 'too short to judge');
+  assert.equal(G.findWrongVerse('o god you', card('Psalm 49:5'), CORPUS), null, 'too short to judge');   // sm-v26: 4+ opening words now match (see sm26.test.js)
   // over all 45 real attempts, the three known wrong-verse recitations are flagged, plus a real fourth one found by this check:
   // for Titus 2:11 he said the first words of 2:11 and then recited 2:12 ("training us to renounce ... in the present age").
   const flagged = DB.filter(a => card(a.ref) && G.findWrongVerse(a.transcript, card(a.ref), CORPUS)).map(a => a.ref + '->' + G.findWrongVerse(a.transcript, card(a.ref), CORPUS).ref);

@@ -128,35 +128,115 @@
   }
 
   // ---------------- Whisper (optional) ----------------
-  var whisperPipe = null, whisperPipeModel = null, whisperModelName = null, whisperLoading = null;
+  // Several Whisper models can be loaded side by side (sm-v26): the grading model (base.en) and the larger close-miss checker
+  // (small.en). transformers.js keeps the downloaded weights in Cache Storage ('transformers-cache'), so each model downloads once.
+  var pipes = {};        // model -> { pipe, loading, listeners }
+  var loadStats = {};    // model -> { model, startedAt, loadMs, fromNetwork, netBytes, totalBytes, files, error, at }
   var persistent = { stream: null };
   var TRANSFORMERS_URL = 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
+  var MAX_PROMPT_TOKENS = 223;   // Whisper's 448-token context: at most half (minus one) may be previous-text prompt
 
+  function trackProgress(st, p) {
+    if (!p || !p.file) return;
+    var f = st.files[p.file] || (st.files[p.file] = { loaded: 0, total: 0 });
+    if (p.total) f.total = p.total;
+    if (p.loaded) f.loaded = p.loaded;
+    var tot = 0; Object.keys(st.files).forEach(function (k) { tot += st.files[k].total || 0; });
+    st.totalBytes = tot;
+  }
   function loadWhisper(model, onProgress) {
-    if (whisperPipe && whisperPipeModel === model) return Promise.resolve(whisperPipe);
-    if (whisperLoading && whisperModelName === model) return whisperLoading;
-    whisperModelName = model;
-    whisperLoading = import(TRANSFORMERS_URL).then(function (tf) {
+    var e = pipes[model] || (pipes[model] = { pipe: null, loading: null, listeners: [] });
+    if (e.pipe) return Promise.resolve(e.pipe);
+    if (onProgress) e.listeners.push(onProgress);
+    if (e.loading) return e.loading;
+    var st = loadStats[model] = { model: model, startedAt: Date.now(), loadMs: null, fromNetwork: null, netBytes: 0, cachedBeforeBytes: null, totalBytes: 0, files: {}, error: null, at: new Date().toISOString() };
+    // what was already in Cache Storage before this load tells a first download from a load out of the cache
+    e.loading = cachedModelBytes(model).then(function (b) { st.cachedBeforeBytes = b; return import(TRANSFORMERS_URL); }).then(function (tf) {
       tf.env.allowLocalModels = false;
+      if (root.__smModelHost) { tf.env.remoteHost = root.__smModelHost; tf.env.remotePathTemplate = '{model}/'; }   // test harness only
       return tf.pipeline('automatic-speech-recognition', model, {
-        progress_callback: function (p) { onProgress && onProgress(p); }
+        quantized: true,
+        progress_callback: function (p) { trackProgress(st, p); e.listeners.forEach(function (f) { try { f(p); } catch (x) {} }); }
       });
-    }).then(function (p) { whisperPipe = p; whisperPipeModel = model; return p; }).catch(function (e) { whisperLoading = null; whisperModelName = null; throw e; });
-    return whisperLoading;
+    }).then(function (p) {
+      e.pipe = p; e.loading = null; e.listeners = []; st.loadMs = Date.now() - st.startedAt;
+      st.netBytes = Math.max(0, st.totalBytes - (st.cachedBeforeBytes || 0)); st.fromNetwork = st.netBytes > 1e6;
+      return p;
+    },
+      function (err) { e.loading = null; e.listeners = []; st.error = String(err && (err.message || err.name) || err); st.loadMs = Date.now() - st.startedAt; throw err; });
+    return e.loading;
+  }
+  /** Frees a loaded model's ONNX sessions (memory). Safe to call for a model that is not loaded. */
+  function unloadWhisper(model) {
+    var e = pipes[model]; delete pipes[model];
+    if (e && e.pipe && e.pipe.dispose) { try { return Promise.resolve(e.pipe.dispose()).catch(function () {}); } catch (x) {} }
+    return Promise.resolve();
+  }
+  function whisperStats(model) { var s = loadStats[model]; return s ? JSON.parse(JSON.stringify(s)) : null; }
+
+  /** Token ids for Whisper's special tokens, read from the tokenizer (English-only and multilingual models differ). */
+  function specialId(tok, name) {
+    var m = tok && tok.model && tok.model.tokens_to_ids;
+    var id = m && (m.get ? m.get(name) : m[name]);
+    if (id == null && tok.added_tokens) tok.added_tokens.forEach(function (t) { if (t.content === name) id = t.id; });
+    return id == null ? null : Number(id);
+  }
+  /**
+   * Prompted decode: the expected verse goes in as Whisper "previous text" (<|startofprev|> prompt <|startoftranscript|> <|notimestamps|>).
+   * transformers.js 2.17.2 has no prompt_ids option, so the same tokens go in as decoder_input_ids and are cut off the output.
+   * The prompt keeps its last MAX_PROMPT_TOKENS tokens. Clips over 30 s are not prompted (one window only).
+   */
+  function promptedDecode(pipe, audio, prompt) {
+    var tok = pipe.tokenizer;
+    var SOP = specialId(tok, '<|startofprev|>'), SOT = specialId(tok, '<|startoftranscript|>'), NOTS = specialId(tok, '<|notimestamps|>');
+    if (SOP == null || SOT == null || NOTS == null) return Promise.reject(new Error('special tokens not found'));
+    if (audio.length > 30 * 16000) return Promise.reject(new Error('clip longer than 30 s; not prompted'));
+    var enc = tok(' ' + String(prompt).trim(), { add_special_tokens: false }).input_ids;
+    var pids = Array.from(enc.data || enc).map(Number);
+    if (pids.length > MAX_PROMPT_TOKENS) pids = pids.slice(-MAX_PROMPT_TOKENS);
+    var ids = [SOP].concat(pids, [SOT, NOTS]);
+    return pipe.processor(audio).then(function (inp) {
+      return pipe.model.generate(inp.input_features, { decoder_input_ids: ids, forced_decoder_ids: null, max_new_tokens: 200 });
+    }).then(function (res) {
+      var seq = (res && res.tolist ? res.tolist()[0] : Array.isArray(res) ? res[0] : res.sequences.tolist()[0]).map(Number);
+      return { text: tok.decode(seq.slice(ids.length), { skip_special_tokens: true }).trim(), promptTokens: pids.length };
+    });
   }
 
-  /** Transcribe a finished clip ({blob, _audio?}) with the already-loaded model. Resolves {text, ms} or {error}; never rejects, never hangs. */
-  function transcribeClip(model, clip, timeoutMs) {
-    var t0 = Date.now();
+  /**
+   * Transcribe a finished clip ({blob, _audio?}) with model (loaded on demand). opts.prompt seeds Whisper with the expected text.
+   * Resolves {text, ms, inferMs, audioMs, promptTokens?} or {error}; never rejects, never hangs.
+   */
+  function transcribeClip(model, clip, timeoutMs, opts) {
+    var t0 = Date.now(), tInfer = 0, audioMs = null; opts = opts || {};
     if (!clip || !clip.blob) return Promise.resolve({ error: 'no clip' });
     var work = loadWhisper(model).then(function (pipe) {
       var audioP = clip._audio ? Promise.resolve(clip._audio) : toMono16k(clip.blob);
-      return audioP.then(function (a) { return pipe(a, { chunk_length_s: 30, stride_length_s: 5 }); });
-    }).then(function (r) { return { text: ((r && r.text) || '').trim(), ms: Date.now() - t0 }; },
-      function (e) { return { error: 'whisper failed: ' + (e && e.message || e) }; });
-    return Promise.race([work, new Promise(function (r) { setTimeout(function () { r({ error: 'whisper timed out after ' + Math.round((timeoutMs || 20000) / 1000) + ' s' }); }, timeoutMs || 20000); })]);
+      return audioP.then(function (a) {
+        audioMs = Math.round(a.length / 16);
+        tInfer = Date.now();
+        if (opts.prompt) return promptedDecode(pipe, a, opts.prompt);
+        return pipe(a, { chunk_length_s: 30, stride_length_s: 5 });
+      });
+    }).then(function (r) { var o = { text: ((r && r.text) || '').trim(), ms: Date.now() - t0, inferMs: tInfer ? Date.now() - tInfer : null, audioMs: audioMs }; if (r && r.promptTokens != null) o.promptTokens = r.promptTokens; return o; },
+      function (e) { return { error: 'whisper failed: ' + (e && e.message || e), ms: Date.now() - t0 }; });
+    return Promise.race([work, new Promise(function (r) { setTimeout(function () { r({ error: 'whisper timed out after ' + Math.round((timeoutMs || 20000) / 1000) + ' s', ms: Date.now() - t0 }); }, timeoutMs || 20000); })]);
   }
-  function whisperReady(model) { return !!(whisperPipe && whisperPipeModel === model); }
+  function whisperReady(model) { return !!(pipes[model] && pipes[model].pipe); }
+  function whisperLoading(model) { return !!(pipes[model] && pipes[model].loading); }
+
+  /** Bytes of a model's files already in transformers.js' Cache Storage (from response headers; 0 when none / unsupported). */
+  function cachedModelBytes(model) {
+    try {
+      if (!root.caches) return Promise.resolve(0);
+      return caches.open('transformers-cache').then(function (c) { return c.keys().then(function (ks) {
+        var mine = ks.filter(function (r) { return r.url.indexOf('/' + model + '/') >= 0; });
+        return Promise.all(mine.map(function (r) { return c.match(r).then(function (res) {
+          return (res && +res.headers.get('content-length')) || 0;   // never read the body: it can be 150 MB
+        }); })).then(function (sizes) { return sizes.reduce(function (a, b) { return a + (b || 0); }, 0); });
+      }); }).catch(function () { return 0; });
+    } catch (e) { return Promise.resolve(0); }
+  }
 
   function getStream() {
     if (persistent.stream && persistent.stream.getTracks().some(function (t) { return t.readyState === 'live'; })) return Promise.resolve(persistent.stream);
@@ -239,7 +319,12 @@
     whisperSupported: !!(root.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia),
     listen: function (o) { return o.engine === 'whisper' ? whisper(o) : webSpeech(o); },
     preloadWhisper: loadWhisper,
+    unloadWhisper: unloadWhisper,
     whisperReady: whisperReady,
+    whisperLoading: whisperLoading,
+    whisperStats: whisperStats,
+    cachedModelBytes: cachedModelBytes,
+    _promptedDecode: promptedDecode, MAX_PROMPT_TOKENS: MAX_PROMPT_TOKENS,
     transcribeClip: transcribeClip,
     releaseStream: releaseStream
   };

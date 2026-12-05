@@ -145,7 +145,9 @@
     ['by', 'buy', 'bye'], ['be', 'bee'], ['great', 'grate'], ['sight', 'site'], ['soul', 'sole']
   ];
   var HEARD_AS = {
-    utter: ['other'], are: ['or'], prophets: ['profits'], prophet: ['profit']
+    utter: ['other'], are: ['or'], prophets: ['profits'], prophet: ['profit'],
+    // sm-v26: recognisers write the everyday word for the Bible one (Psalm 49:5, "when the inequity of those who cheat me")
+    iniquity: ['inequity'], iniquities: ['inequities']
   };
   var HOMO = {};
   function addHomo(t, h) { (HOMO[t] = HOMO[t] || {})[h] = true; }
@@ -277,8 +279,12 @@
       });
     }
     if (entry && entry.variants && entry.variants[cardTranslation]) variants = entry.variants[cardTranslation];
-    ops.forEach(function (o) {
+    // sm-v26: a word inside a long stretch of misses (the recitation left the verse, e.g. John 8:31 trailing off into 1 John 4:4's
+    // "little children") is not a translation difference; those differ by a word or three, with matched words around them.
+    var run = divergentRuns(ops);
+    ops.forEach(function (o, k) {
       if ((o.type !== 'sub' && o.type !== 'extra') || !o.heard) return;
+      if (run[k] > MAX_NOTE_RUN) return;
       var h = o.heard, hs = stem(h), t = o.target ? plain(o.target) : '', ts = t ? stem(t) : '';
       var i;
       for (i = 0; i < variants.length; i++) {
@@ -294,6 +300,20 @@
       }
       if (o.type === 'sub' && t && sameStem(h, t) && !soundsAlike(h, t)) out.push({ id: o.id, word: h, kind: 'form', target: o.target });
     });
+    return out;
+  }
+
+  var MAX_NOTE_RUN = 4;
+  /** For each op index, the length of the stretch of consecutive non-matching ops (missed/extra/sub) it sits in; 0 for matches. */
+  function divergentRuns(ops) {
+    var out = new Array(ops.length), k = 0;
+    while (k < ops.length) {
+      var bad = ops[k].type !== 'match' && ops[k].type !== 'accepted';
+      if (!bad) { out[k] = 0; k++; continue; }
+      var e = k; while (e < ops.length && ops[e].type !== 'match' && ops[e].type !== 'accepted') e++;
+      for (var x = k; x < e; x++) out[x] = e - k;
+      k = e;
+    }
     return out;
   }
 
@@ -326,8 +346,92 @@
       var sim = 2 * lcsLength(A, B) / (A.length + B.length);
       if (!best || sim > best.similarity) best = { ref: v.ref, translation: v.translation || '', similarity: sim };
     });
-    if (!best || best.similarity < matchMin || best.similarity - ts < margin) return null;
-    return { ref: best.ref, translation: best.translation, similarity: round(best.similarity), targetSimilarity: round(ts) };
+    if (!best || best.similarity < matchMin || best.similarity - ts < margin) return opts.opening === false ? null : findWrongOpening(transcript, target, corpus, opts);
+    return { ref: best.ref, translation: best.translation, similarity: round(best.similarity), targetSimilarity: round(ts), kind: 'full' };
+  }
+
+  /**
+   * sm-v26: a short or abandoned recitation that STARTS another verse ("O God, you are my…" -> Psalm 63:1; "I have been crucified
+   * with Christ, it is no longer I who live" -> Galatians 2:20 when the card was Acts 20:24). The whole-verse check above cannot see
+   * these because a few words are a small share of a long verse. Here the heard words are matched against the OPENING of each verse
+   * (its first heard-length + 3 words, with the first match within its first 3 words). It fires only when:
+   *   - at least minWords (4) heard words line up with that opening and they cover >= openMin (60%) of what was heard,
+   *   - the card itself explains the words clearly worse (its coverage is at least openMargin (0.25) lower), so saying the card's
+   *     own opening (even when another verse opens the same way) never flags, and
+   *   - one verse wins clearly: a runner-up with a different opening within 1 matched word makes it ambiguous -> null.
+   * Returns {ref, translation, similarity (coverage of the heard words), targetSimilarity, kind:'opening', matchedWords} or null.
+   */
+  function openingEq(a, b) { return a === b || soundsAlike(a, b) || (OPEN_ALIKE[a] && OPEN_ALIKE[a] === OPEN_ALIKE[b]); }
+  var OPEN_ALIKE = { o: 'o', oh: 'o' };
+  function lcsEq(a, b) {
+    var m = b.length, prev = new Array(m + 1).fill(0), cur = new Array(m + 1).fill(0), first = -1;
+    for (var i = 1; i <= a.length; i++) {
+      for (var j = 1; j <= m; j++) cur[j] = openingEq(a[i - 1], b[j - 1]) ? prev[j - 1] + 1 : Math.max(prev[j], cur[j - 1]);
+      var t = prev; prev = cur; cur = t;
+    }
+    return prev[m];
+  }
+  function openTokens(text) {
+    // "I've" / "I have" both count: expand the contraction so it lines up with the verse words
+    var out = [];
+    normalize(text, { dropFillers: true }).forEach(function (t) { if (CONTRACTIONS[t] && t !== 'cannot') out.push(CONTRACTIONS[t][0], CONTRACTIONS[t][1]); else out.push(t); });
+    return out;
+  }
+  function firstHit(A, W, within) {
+    for (var j = 0; j < Math.min(within, W.length); j++) for (var i = 0; i < Math.min(A.length, 4); i++) if (openingEq(A[i], W[j])) return true;
+    return false;
+  }
+  function findWrongOpening(transcript, target, corpus, opts) {
+    opts = opts || {};
+    var minWords = opts.openMinWords || 4, openMin = opts.openMin != null ? opts.openMin : 0.6, openMargin = opts.openMargin != null ? opts.openMargin : 0.25;
+    var A = openTokens(transcript);
+    if (A.length < minWords || !target) return null;
+    var T = openTokens(target.text), tcov = lcsEq(A, T) / A.length;
+    var tref = String(target.ref || '').toLowerCase(), ttext = T.join(' '), seen = {}, cands = [];
+    (corpus || []).forEach(function (v) {
+      if (!v || !v.text || !v.ref) return;
+      var r = String(v.ref).toLowerCase();
+      if (r === tref || seen[r]) return;
+      var V = openTokens(v.text);
+      if (!V.length || V.join(' ') === ttext) return;
+      seen[r] = true;
+      var W = V.slice(0, A.length + 3);
+      if (!firstHit(A, W, 3)) return;
+      var L = lcsEq(A, W);
+      if (L < minWords) return;
+      cands.push({ ref: v.ref, translation: v.translation || '', L: L, cov: L / A.length, open: V.slice(0, 6).join(' ') });
+    });
+    if (!cands.length) return null;
+    cands.sort(function (a, b) { return b.L - a.L; });
+    var best = cands[0];
+    if (best.cov < openMin || best.cov - tcov < openMargin) return null;
+    for (var k = 1; k < cands.length; k++) if (best.L - cands[k].L <= 1 && cands[k].open !== best.open) return null;
+    return { ref: best.ref, translation: best.translation, similarity: round(best.cov), targetSimilarity: round(tcov), kind: 'opening', matchedWords: best.L };
+  }
+
+  /**
+   * sm-v26 (prompt-seeding guard): true when every word `text` gets wrong against `target` was heard right by at least one of the
+   * `others` transcripts (independent, unprompted recognisers). Positions are target word indices; an extra word counts at the
+   * index it was inserted before.
+   */
+  function positions(ops) {
+    var j = 0, bad = {}, extraAt = {}, ok = {};
+    ops.forEach(function (o) {
+      if (o.type === 'extra') { extraAt[j] = true; bad['x' + j] = true; return; }
+      if (o.type === 'match' || o.type === 'accepted') ok[j] = true; else bad['t' + j] = true;
+      j++;
+    });
+    return { bad: bad, ok: ok, extraAt: extraAt };
+  }
+  function corroborated(text, target, others) {
+    var me = positions(diffWords(text, target).ops), keys = Object.keys(me.bad);
+    if (!keys.length) return true;
+    var alt = (others || []).filter(function (t) { return t && String(t).trim(); }).map(function (t) { return positions(diffWords(t, target).ops); });
+    if (!alt.length) return false;
+    return keys.every(function (k) {
+      var j = +k.slice(1);
+      return alt.some(function (a) { return k[0] === 't' ? !!a.ok[j] : !a.extraAt[j]; });
+    });
   }
 
   /** Count errors given a list/Set of overridden op ids ("recognizer error" taps). */
@@ -381,7 +485,7 @@
   return {
     normalize: normalize, normalizeWord: normalizeWord, numberToWords: numberToWords,
     lcsLength: lcsLength, gradeLoose: gradeLoose, diffWords: diffWords,
-    summarize: summarize, gradeStrict: gradeStrict, translationNotes: translationNotes, stem: stem, sameStem: sameStem, similarity: similarity, findWrongVerse: findWrongVerse, soundsAlike: soundsAlike, isNoise: isNoise,
+    summarize: summarize, gradeStrict: gradeStrict, translationNotes: translationNotes, stem: stem, sameStem: sameStem, similarity: similarity, findWrongVerse: findWrongVerse, findWrongOpening: findWrongOpening, corroborated: corroborated, divergentRuns: divergentRuns, soundsAlike: soundsAlike, isNoise: isNoise,
     firstLetterHint: firstLetterHint, cleanPastedText: cleanPastedText
   };
 });

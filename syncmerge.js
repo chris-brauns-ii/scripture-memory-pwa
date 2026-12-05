@@ -304,8 +304,29 @@
     return { kind: 'invalid', reason: 'That does not look like a sign-in link. Long-press the link in the email, copy it, and paste it here.' };
   }
 
+  // ---------- endless bookmark (public.user_prefs.endless_resume) ----------
+  /** local: Store.loadEndlessResumeMeta() ({cardId, finished, from, at ms} or null; at 0 = saved before sm-v26).
+      remote: the user_prefs row ({endless_resume: {cardId, finished, from, at}, updated_at}) or null.
+      Newest `at` wins. Returns { apply: meta to save locally | null, push: meta to upsert | null }. */
+  function mergeBookmark(local, remote, now) {
+    var r = remote && remote.endless_resume && remote.endless_resume.cardId ? remote.endless_resume : null;
+    var rAt = r ? (Number(r.at) || Date.parse(remote.updated_at) || 0) : 0;
+    var l = local && local.cardId ? local : null, lAt = l ? Number(l.at) || 0 : 0;
+    if (!l && !r) return { apply: null, push: null };
+    if (!r) return { apply: null, push: { cardId: l.cardId, finished: !!l.finished, from: l.from || l.cardId, at: lAt || now || Date.now() } };
+    if (!l || rAt > lAt) {
+      if (l && l.cardId === r.cardId && lAt) return { apply: null, push: null };     // same spot, nothing to do
+      return { apply: { cardId: r.cardId, finished: !!r.finished, from: r.from || r.cardId, at: rAt || 1 }, push: null };
+    }
+    if (lAt > rAt) return { apply: null, push: { cardId: l.cardId, finished: !!l.finished, from: l.from || l.cardId, at: lAt } };
+    return { apply: null, push: null };
+  }
+  function bookmarkRow(uid, meta) {
+    return { user_id: uid, endless_resume: { cardId: meta.cardId, finished: !!meta.finished, from: meta.from || meta.cardId, at: meta.at }, updated_at: new Date(meta.at).toISOString() };
+  }
 
   return {
+    mergeBookmark: mergeBookmark, bookmarkRow: bookmarkRow,
     SETTLE_MS: SETTLE_MS, hashOf: hashOf, stable: stable, attemptUuid: attemptUuid, extFor: extFor, clipPath: clipPath,
     isSettled: isSettled, planFlush: planFlush, markSent: markSent, markFailed: markFailed, trimState: trimState, attemptRow: attemptRow, isAlreadyThere: isAlreadyThere,
     baseStamp: baseStamp, cardHash: cardHash, track: track, mergeCards: mergeCards, libraryFromRows: libraryFromRows, applyVerses: applyVerses,

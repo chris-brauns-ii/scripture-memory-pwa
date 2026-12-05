@@ -295,6 +295,23 @@
       if (w.error) throw w.error;
     }
   }
+  // Endless bookmark: one owner-only row in public.user_prefs. Newest `at` wins; the local copy stays as the offline fallback.
+  async function syncPrefs(uid) {
+    var S = window.Store; if (!S || !S.loadEndlessResumeMeta) return;
+    if (hooks && hooks.isDemo && hooks.isDemo()) return;
+    var r = await sb.from('user_prefs').select('endless_resume,updated_at').eq('user_id', uid).maybeSingle();
+    if (r.error) throw r.error;
+    var res = SM.mergeBookmark(S.loadEndlessResumeMeta(), r.data, Date.now());
+    if (res.apply) {
+      S.saveEndlessResume(res.apply.cardId, false, { at: res.apply.at, finished: res.apply.finished, from: res.apply.from, quiet: true });
+      if (hooks && hooks.resumeChanged) { try { hooks.resumeChanged(res.apply); } catch (e) {} }
+    }
+    if (res.push) {
+      var w = await sb.from('user_prefs').upsert(SM.bookmarkRow(uid, res.push), { onConflict: 'user_id' });
+      if (w.error) throw w.error;
+    }
+    st.bookmark = S.loadEndlessResumeMeta();
+  }
   async function sendAttempt(rec, uid) {
     var clip = rec.clip && rec.clip.stored ? await window.DebugLog.getClip(rec.id) : null;
     var row = SM.attemptRow(rec, uid, clip, verseIds);
@@ -339,6 +356,7 @@
       async function step(name, fn) { try { await fn(); } catch (e) { errs.push(name + ': ' + errText(e)); } }
       if (opts.verses) await step('verses', function () { return syncVerses(!!opts.force); });
       if (opts.cards) await step('progress', function () { return syncCards(uid, !!opts.force); });
+      if (opts.cards || opts.prefs) await step('bookmark', function () { return syncPrefs(uid); });
       if (opts.attempts) await step('attempts', function () { return syncAttempts(uid); });
       var ok = !errs.length;
       setState({ syncing: false, lastSync: ok ? Date.now() : st.lastSync, error: ok ? null : errs.join(' · ') });
@@ -358,6 +376,7 @@
   }
 
   window.Store && (window.Store.onCardsSaved = onCardsSaved);
+  window.Store && (window.Store.onEndlessResumeSaved = function () { if (st.status === 'signedIn' && !quietDepth) debounce('prefs', 2500, { prefs: true }); });
   init();
   setInterval(function () { if (st.status === 'signedIn' && !document.hidden) syncNow({ attempts: true }); }, 30000);
   window.addEventListener('online', function () { if (st.status === 'signedIn') syncNow({ cards: true, verses: true, attempts: true }); });

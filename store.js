@@ -14,6 +14,7 @@
     { old: 'sm.log', name: 'log' },
     { old: 'sm.settings', name: 'settings' },
     { old: 'sm.endless.resume', name: 'endless.resume' },
+    { old: 'sm.endless.resume.meta', name: 'endless.resume.meta' },
     { old: 'sm.demo.cards', name: 'demo.cards' },
     { old: 'sm.demo.log', name: 'demo.log' },
     { old: 'sm.demo.endless.resume', name: 'demo.endless.resume' },
@@ -95,7 +96,10 @@
     autoAdvanceMs: 1800, autoListen: true,
     dayOffset: 0, demoDayOffset: 0,
     demoMode: false, sound: true,
-    saveClips: true                                // debug log: keep a short audio clip of each spoken attempt
+    saveClips: true,                               // debug log: keep a short audio clip of each spoken attempt
+    closeCheck: true,                              // sm-v26: close misses (1-5 words off) are re-read by a larger Whisper that decides
+    closeCheckModel: 'Xenova/whisper-small.en',
+    closeCheckPrompt: 'off'                        // 'off' | 'guarded' (verse text as Whisper prompt, only with corroboration)
   };
 
   /**
@@ -126,7 +130,28 @@
     loadLog: function (demo) { var key = k(demo ? 'demo.log' : 'log'); return key ? get(key, []) : []; },
     saveLog: function (l, demo) { return set(k(demo ? 'demo.log' : 'log'), l); },
     loadEndlessResume: function (demo) { var key = k(demo ? 'demo.endless.resume' : 'endless.resume'); return key ? get(key, null) : null; },
-    saveEndlessResume: function (id, demo) { return set(k(demo ? 'demo.endless.resume' : 'endless.resume'), id); },
+    /** Saves the Endless bookmark. Real mode also keeps { cardId, finished, from, at } so devices can sync it
+        (newest `at` wins). `at` only moves when the bookmark actually changes, unless opts.at is given (a value
+        pulled from the cloud). opts.quiet skips the onEndlessResumeSaved hook (used when applying a cloud value). */
+    saveEndlessResume: function (id, demo, opts) {
+      opts = opts || {};
+      if (demo) return set(k('demo.endless.resume'), id);
+      var prevId = Store.loadEndlessResume(false), prev = Store.loadEndlessResumeMeta();
+      var ok = set(k('endless.resume'), id);
+      if (!id) return ok;
+      var changed = prevId !== id || !prev || prev.cardId !== id;
+      var meta = (opts.at || changed || !prev.at) ? { cardId: id, finished: !!opts.finished, from: opts.from || id, at: opts.at || Date.now() } : prev;
+      if (meta !== prev) set(k('endless.resume.meta'), meta);
+      if (meta !== prev && !opts.quiet && typeof Store.onEndlessResumeSaved === 'function') { try { Store.onEndlessResumeSaved(meta); } catch (e) {} }
+      return ok;
+    },
+    /** { cardId, finished, from, at } or null. A bookmark saved before sm-v26 has no meta: it comes back with at 0. */
+    loadEndlessResumeMeta: function () {
+      var key = k('endless.resume.meta'); if (!key) return null;
+      var m = get(key, null), id = Store.loadEndlessResume(false);
+      if (m && m.cardId && m.cardId === id) return m;
+      return id ? { cardId: id, finished: false, from: id, at: 0 } : null;
+    },
     loadSettings: function () {
       var key = k('settings'); if (!key) return Object.assign({}, DEFAULTS);
       var raw = get(key, null);

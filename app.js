@@ -53,7 +53,7 @@
   // ---------- debug log (on-device, IndexedDB) ----------
   // One record per recite attempt, written at the same moments the existing results log is. Recording never touches grading,
   // scheduling or the UI: every write is asynchronous, queued and failure-tolerant.
-  var APP_VERSION = 'sm-v25.1';
+  var APP_VERSION = 'sm-v26';
   var SESSION_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   var VOICE_RMS = 0.02;
   var clipState = { off: false, reason: '', suspects: 0 };   // off: a recorder failure turned clip capture off for this session
@@ -63,6 +63,28 @@
   // giving the live words; Whisper only re-reads the finished clip. Any failure falls back to what Web Speech heard.
   var whisperState = { phase: 'idle', pct: 0, fails: 0, failed: false, err: '' };
   var WHISPER_TIMEOUT_MS = 25000, asrStub = null;
+  // sm-v26 close-miss checker: when the best transcript is off by 1..CHECK_MAX_ERRORS words, a larger Whisper (small.en) re-reads the
+  // clip and its transcript decides. Loaded once, weights kept in Cache Storage; any failure keeps the verdict it already had.
+  var CHECK_MAX_ERRORS = 5, CHECK_TIMEOUT_MS = 30000, checkStub = null;
+  var checkState = { phase: 'idle', pct: 0, fails: 0, failed: false, err: '', bytes: null, crashes: 0 };
+  var CHECK_INFLIGHT_KEY = 'sm.closeCheck.inflight', CHECK_CRASH_KEY = 'sm.closeCheck.crashes';
+  // If the page died while the larger model was loading or running (iOS kills a tab that uses too much memory), the marker is still
+  // there on the next launch. One such death pauses the checker on this device until it is switched back on in Settings
+  // (a second crash would cost another attempt and a reload mid-session).
+  try {
+    var inflight = JSON.parse(localStorage.getItem(CHECK_INFLIGHT_KEY) || 'null');
+    checkState.crashes = +(localStorage.getItem(CHECK_CRASH_KEY) || 0);
+    if (inflight) {
+      checkState.crashes++; localStorage.setItem(CHECK_CRASH_KEY, String(checkState.crashes)); localStorage.removeItem(CHECK_INFLIGHT_KEY);
+      checkState.lastCrash = inflight; localStorage.setItem('sm.closeCheck.lastCrash', JSON.stringify(inflight));
+    } else { try { checkState.lastCrash = JSON.parse(localStorage.getItem('sm.closeCheck.lastCrash') || 'null'); } catch (e) {} }
+    if (checkState.crashes >= 1) { checkState.failed = true; checkState.phase = 'paused'; checkState.err = 'the app closed while the larger model was ' + ((checkState.lastCrash || inflight || {}).what === 'infer' ? 'running' : 'loading') + ' (probably out of memory)'; }
+  } catch (e) {}
+  // Leaving the app (switching away, swiping it closed) is not a crash: drop the marker when the page is hidden.
+  try { document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') markInflight(null); }); window.addEventListener('pagehide', function () { markInflight(null); }); } catch (e) {}
+  function markInflight(what) { try { if (what) localStorage.setItem(CHECK_INFLIGHT_KEY, JSON.stringify({ what: what, at: new Date().toISOString(), model: settings.closeCheckModel })); else localStorage.removeItem(CHECK_INFLIGHT_KEY); } catch (e) {} }
+  function checkOn() { return settings.closeCheck !== false && hybridOn() && !checkState.failed && (Speech.whisperSupported || !!checkStub); }
+  function checkReady() { return !!checkStub || Speech.whisperReady(settings.closeCheckModel); }
   function hybridOn() { return settings.engine !== 'whisper' && settings.strictAsr !== 'webspeech' && (Speech.whisperSupported || !!asrStub) && !whisperState.failed; }
   function keepClip() { return settings.saveClips !== false && DebugLog.supported(); }
   function clipWanted() {
@@ -375,7 +397,25 @@
   function bookmarkEndless(cardId, finished) {
     if (!cardId) return;
     var id = finished ? ((S.nextEndless(cards, cardId, today(), schedCfg()) || {}).id) : cardId;
-    if (id) Store.saveEndlessResume(id, isDemo());
+    if (!id) return;
+    // sm-v26: the bookmark syncs between devices. If another device moved it after this verse came up here,
+    // stopping on this verse without reciting it must not drag the bookmark back.
+    if (!finished && !isDemo() && Store.loadEndlessResumeMeta) {
+      var m = Store.loadEndlessResumeMeta();
+      if (m && m.cardId !== id && m.at && study.cardShownAt && m.at > study.cardShownAt) return;
+    }
+    Store.saveEndlessResume(id, isDemo(), { finished: !!finished, from: cardId });
+  }
+  /** A newer bookmark arrived from another device (cloud.js). An idle Endless session hops to it; otherwise it is used next time. */
+  function remoteResume(meta) {
+    if (!meta || !meta.cardId || isDemo()) return;
+    if (!study.endless) return;
+    if (study.cardId === meta.cardId || study.sess || study.result || study.mode !== 'idle') return;
+    var c = cardById(meta.cardId);
+    if (!c || !S.isLongTermReview(c, today(), schedCfg())) return;
+    study.cardId = c.id; study.cardShownAt = Date.now(); resetCardUi();
+    if (tab === 'study') renderStudy();
+    note('Picked up at ' + c.ref + ' from your other device', 2800);
   }
 
   function pickNext() {
@@ -419,7 +459,7 @@
     var next = pickNext();
     resetCardUi();
     study.cardId = next ? next.id : null;
-    if (study.endless && study.cardId) bookmarkEndless(study.cardId, false);
+    if (study.endless && study.cardId) { study.cardShownAt = Date.now(); bookmarkEndless(study.cardId, false); }
     if (!next) {
       study.inSession = false; study.paused = false; study.typed = false; study.idleRetries = 0;
       if (study.note) { toast(study.note, 3500); study.note = ''; clearTimeout(study.noteTimer); }
@@ -451,8 +491,57 @@
     Speech.preloadWhisper(settings.strictModel, function (p) {
       if (p && p.progress != null) whisperState.pct = Math.round(p.progress);
       var n = document.getElementById('wgstat'); if (n) n.textContent = whisperStatusText();
-    }).then(function () { whisperState.phase = 'ready'; }, function (e) { whisperState.phase = 'failed'; whisperState.err = String(e && e.message || e); })
+    }).then(function () { whisperState.phase = 'ready'; setTimeout(function () { warmChecker('after grading model'); }, 8000); }, function (e) { whisperState.phase = 'failed'; whisperState.err = String(e && e.message || e); })
       .then(function () { var n = document.getElementById('wgstat'); if (n) n.textContent = whisperStatusText(); });
+  }
+  /**
+   * Loads the close-miss checker in the background. Without force it waits for the grading model, skips Save-Data and known cellular
+   * connections, and only starts when the weights are already cached, the connection reports Wi-Fi, or the app has been used this
+   * session (iPhone Safari cannot tell Wi-Fi from cellular, so "after first use" is the trigger there).
+   */
+  function warmChecker(why, force) {
+    if (window.__smNoPreload && !checkStub) return;   // headless tests never download the real model
+    if (!checkOn() || checkReady() || checkState.phase === 'loading') { if (checkReady()) checkState.phase = 'ready'; return; }
+    if (!force) {
+      if (!asrStub && !Speech.whisperReady(settings.strictModel)) return;
+      try { var c = navigator.connection; if (c && (c.saveData || c.type === 'cellular')) return; } catch (e) {}
+    }
+    var go = function () {
+      checkState.phase = 'loading'; checkState.err = ''; checkState.why = why || ''; markInflight('load');
+      var t0 = Date.now();
+      Speech.preloadWhisper(settings.closeCheckModel, function (p) {
+        if (p && p.progress != null && p.file && /decoder/.test(p.file)) checkState.pct = Math.round(p.progress);
+        var n = document.getElementById('ccstat'); if (n) n.textContent = checkStatusText();
+      }).then(function () {
+        markInflight(null); checkState.phase = 'ready'; checkState.loadMs = Date.now() - t0;
+        try { localStorage.setItem(CHECK_CRASH_KEY, '0'); } catch (e) {} checkState.crashes = 0;
+        try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+      }, function (e) {
+        markInflight(null); checkState.phase = 'failed'; checkState.err = String(e && (e.message || e.name) || e); checkState.loadMs = Date.now() - t0;
+        if (++checkState.fails >= 2) checkState.failed = true;
+      }).then(function () { refreshCheckStatus(); });
+    };
+    if (force || study.checkUsed) { go(); return; }
+    Speech.cachedModelBytes(settings.closeCheckModel).then(function (b) {
+      var wifi = false; try { wifi = navigator.connection && navigator.connection.type === 'wifi'; } catch (e) {}
+      if (b > 50e6 || wifi) go();
+    });
+  }
+  function refreshCheckStatus() {
+    var n = document.getElementById('ccstat'); if (!n) return;
+    n.textContent = checkStatusText();
+    Speech.cachedModelBytes(settings.closeCheckModel).then(function (b) { checkState.bytes = b; var m = document.getElementById('ccstat'); if (m) m.textContent = checkStatusText(); });
+  }
+  function checkStatusText() {
+    var size = checkState.bytes ? ' ' + Math.round(checkState.bytes / 1e6) + ' MB stored on this device.' : '';
+    if (settings.closeCheck === false) return 'Off.' + size;
+    if (!hybridOn()) return 'Needs Whisper grading (above) to be on.';
+    if (checkState.phase === 'paused') return 'Paused on this device: ' + checkState.err + '. Switch it off and on to try again.' + size;
+    if (checkState.failed) return 'Paused this session after it failed (' + (checkState.err || 'unknown') + '). Close misses keep their first verdict.' + size;
+    if (checkReady()) return 'Ready' + (checkState.loadMs ? ' (loaded in ' + (checkState.loadMs / 1000).toFixed(1) + ' s)' : '') + '.' + size;
+    if (checkState.phase === 'loading') return 'Downloading whisper-small.en' + (checkState.pct ? ': ' + checkState.pct + '%' : '…') + ' (about 250 MB, once). Close misses keep their first verdict until it is ready.';
+    if (checkState.phase === 'failed') return 'Could not load (' + checkState.err + '). It will try again later.' + size;
+    return 'Not loaded yet. It downloads in the background after your first attempt (about 250 MB, once; best on Wi-Fi).' + size;
   }
   function whisperStatusText() {
     if (settings.strictAsr === 'webspeech') return 'Off: grading with browser speech only.';
@@ -470,20 +559,81 @@
   function hybridGrade(card, wsText, meta) {
     var model = settings.strictModel, tok = study.asrTok = (study.asrTok || 0) + 1;
     var asr = { policy: settings.strictAsr, model: model, webspeechText: wsText, whisperText: null, whisperMs: null, webspeechErrors: null, whisperErrors: null, skipped: false, winner: null, used: 'webspeech', why: '' };
+    function stale() { return tok !== study.asrTok || study.mode !== 'listening' || study.sess || !currentCard() || currentCard().id !== card.id; }
     function go(text, used) {
-      if (tok !== study.asrTok || study.mode !== 'listening' || study.sess || !currentCard() || currentCard().id !== card.id) { if (tok === study.asrTok) setChecking(''); return; }   // skipped meanwhile
+      if (stale()) { if (tok === study.asrTok) setChecking(''); return; }   // skipped meanwhile
       asr.used = used; setChecking('');
+      // load timings ride on every strict attempt so the first real attempts on a phone show how long each model took to load
+      try {
+        var lt = function (m) { var x = Speech.whisperStats(m); return x ? { loadMs: x.loadMs, fromNetwork: x.fromNetwork, netBytes: x.netBytes || 0, totalBytes: x.totalBytes || 0, error: x.error, at: x.at } : null; };
+        asr.loads = { base: lt(model), checker: lt(settings.closeCheckModel), checkerPhase: checkState.phase, checkerCrashes: checkState.crashes || 0, checkerLastCrash: checkState.lastCrash || null };
+      } catch (e) {}
       meta.asr = asr;
       if (used === 'whisper') { meta.engine = 'webspeech+whisper'; meta.transcribeMs = asr.whisperMs; }
-      gradeAttempt(text, used === 'whisper' ? 'webspeech+whisper' : 'webspeech', meta);
+      if (used === 'checker') { meta.engine = 'webspeech+checker'; meta.transcribeMs = asr.check && asr.check.ms; }
+      gradeAttempt(text, used === 'whisper' ? 'webspeech+whisper' : used === 'checker' ? 'webspeech+checker' : 'webspeech', meta);
     }
+    /** The verdict so far is text/used with `errors` errors. A close miss goes to the larger model, whose transcript then decides. */
+    function settle(text, used, errors) {
+      if (errors < 1 || errors > CHECK_MAX_ERRORS || settings.closeCheck === false) return go(text, used);
+      var chk = asr.check = { model: settings.closeCheckModel, ran: false, before: { used: used, errors: errors }, prompt: settings.closeCheckPrompt || 'off' };
+      if (!checkOn()) { chk.why = checkState.failed ? 'checker paused: ' + checkState.err : 'checker unavailable'; return go(text, used); }
+      if (!checkReady()) { chk.why = 'checker not ready (' + checkState.phase + ')'; warmChecker('close miss', true); return go(text, used); }
+      var st = Speech.whisperStats(settings.closeCheckModel);
+      if (st) { chk.loadMs = st.loadMs; chk.fromNetwork = st.fromNetwork; chk.downloadBytes = st.netBytes || null; chk.modelBytes = st.totalBytes || null; chk.loadedAt = st.at; }
+      try { chk.deviceMemoryGB = navigator.deviceMemory || null; if (performance && performance.memory) chk.jsHeapMB = Math.round(performance.memory.usedJSHeapSize / 1e6); } catch (e) {}
+      setChecking('Double-checking…');
+      var run = function (clip, prompt) {
+        if (checkStub) return Promise.resolve(checkStub(clip, prompt ? { prompt: prompt } : {})).catch(function (e) { return { error: String(e && e.message || e) }; });
+        return Speech.transcribeClip(settings.closeCheckModel, clip, CHECK_TIMEOUT_MS, prompt ? { prompt: prompt } : {});
+      };
+      var clipRef = null;
+      Promise.resolve(meta.clip).then(function (clip) {
+        if (!clip || !clip.blob) return { error: 'no clip' };
+        clipRef = clip; markInflight('infer');
+        return run(clip, null);
+      }).then(function (r) {
+        markInflight(null);
+        r = r || { error: 'no result' };
+        chk.ms = r.ms; chk.inferMs = r.inferMs; chk.audioMs = r.audioMs;
+        if (r.error || !r.text) {
+          chk.error = r.error || 'no text'; chk.why = 'checker failed; kept the first verdict';
+          if (r.error && r.error !== 'no clip' && ++checkState.fails >= 2) { checkState.failed = true; checkState.err = r.error; }
+          return go(text, used);
+        }
+        checkState.fails = 0; chk.ran = true; chk.text = r.text;
+        if (wordCount(r.text) < 0.5 * wordCount(text)) { chk.why = 'checker heard far fewer words; kept the first verdict'; return go(text, used); }
+        var ce = chk.errors = G.gradeStrict(r.text, card.text).summary.errors;
+        // Optional prompt seeding (Settings). 'guarded': the verse is given to the model as a prompt only when the plain run is already
+        // within one word, and the prompted pass is only accepted when every word it fixed was heard right by browser speech or
+        // base.en on their own (so a slip every recogniser heard, like "faint" for "fear", stays a miss).
+        if (settings.closeCheckPrompt === 'guarded' && ce === 1 && !stale()) {
+          markInflight('infer');
+          return run(clipRef, card.text).then(function (q) {
+            markInflight(null);
+            chk.promptMs = q && q.ms; chk.promptTokens = q && q.promptTokens;
+            if (!q || q.error || !q.text) { chk.promptError = (q && q.error) || 'no text'; chk.why = 'checker decided (prompted run failed)'; return go(r.text, 'checker'); }
+            chk.promptText = q.text;
+            var qe = chk.promptErrors = G.gradeStrict(q.text, card.text).summary.errors;
+            var ok = qe === 0 && G.corroborated(r.text, card.text, [asr.webspeechText, asr.whisperText]);
+            chk.promptAccepted = ok;
+            chk.why = ok ? 'checker 1 error; prompted run fixed it and another recogniser heard that word right -> prompted' : 'checker decided (prompted fix not corroborated)';
+            return go(ok ? q.text : r.text, 'checker');
+          });
+        }
+        chk.why = 'checker decided: ' + ce + ' error(s) (first verdict ' + errors + ')';
+        go(r.text, 'checker');
+      });
+    }
+    // "after first use": the first strict attempt of a session starts the background download of the checker (if it is on)
+    if (!study.checkUsed) { study.checkUsed = true; setTimeout(function () { try { warmChecker('first use'); } catch (e) {} }, 4000); }
     var policy = settings.strictAsr === 'whisper' ? 'whisper' : 'either';
     var wsErrors = G.gradeStrict(wsText, card.text).summary.errors;
     asr.webspeechErrors = wsErrors;
     // 'either': browser speech already matches every word (after sound-alikes) -> grade now, no Whisper wait.
     if (policy === 'either' && wsErrors === 0) { asr.skipped = true; asr.winner = 'webspeech'; asr.why = 'browser speech was already a perfect match; Whisper skipped'; go(wsText, 'webspeech'); return; }
     var ready = asrStub ? true : Speech.whisperReady(model);
-    if (!ready) { preloadGradingModel(); asr.why = 'Whisper model not ready (' + whisperState.phase + ')'; go(wsText, 'webspeech'); return; }
+    if (!ready) { preloadGradingModel(); asr.why = 'Whisper model not ready (' + whisperState.phase + ')'; settle(wsText, 'webspeech', wsErrors); return; }
     setChecking('Checking with Whisper…');
     Promise.resolve(meta.clip).then(function (clip) {
       if (!clip || !clip.blob) return { error: 'no clip' };
@@ -493,10 +643,10 @@
       if (r.error || !r.text) {
         asr.why = r.error || 'Whisper returned no text';
         if (r.error && r.error !== 'no clip' && ++whisperState.fails >= 3) { whisperState.failed = true; whisperState.err = r.error; }
-        return go(wsText, 'webspeech');
+        return settle(wsText, 'webspeech', wsErrors);
       }
-      whisperState.fails = 0; asr.whisperText = r.text; asr.whisperMs = r.ms;
-      if (wordCount(r.text) < 0.5 * wordCount(wsText)) { asr.winner = 'webspeech'; asr.why = 'Whisper heard far fewer words than browser speech; used browser speech'; return go(wsText, 'webspeech'); }
+      whisperState.fails = 0; asr.whisperText = r.text; asr.whisperMs = r.ms; asr.whisperInferMs = r.inferMs;
+      if (wordCount(r.text) < 0.5 * wordCount(wsText)) { asr.winner = 'webspeech'; asr.why = 'Whisper heard far fewer words than browser speech; used browser speech'; return settle(wsText, 'webspeech', wsErrors); }
       var ew = G.gradeStrict(r.text, card.text).summary.errors;
       asr.whisperErrors = ew;
       if (policy === 'either') {
@@ -504,10 +654,10 @@
         var useWs = wsErrors <= ew;
         asr.winner = useWs ? 'webspeech' : 'whisper';
         asr.why = 'either: Whisper ' + ew + ' error(s), browser speech ' + wsErrors + ' -> ' + (useWs ? 'browser speech' : 'Whisper');
-        return go(useWs ? wsText : r.text, useWs ? 'webspeech' : 'whisper');
+        return settle(useWs ? wsText : r.text, useWs ? 'webspeech' : 'whisper', useWs ? wsErrors : ew);
       }
       asr.winner = 'whisper';
-      go(r.text, 'whisper');
+      settle(r.text, 'whisper', ew);
     });
   }
 
@@ -604,20 +754,25 @@
     if (kind === 'block') {
       var g = G.gradeLoose(text, card.text, settings);
       // Stray noise like "No" or "Melbourne" is far too short to be a recitation: log it, do not count it as a fail.
+      // sm-v26: a block attempt that starts (or is) another verse says so; a short one is still ignored as noise, not counted.
+      var wvB = g.pass ? null : wrongVerseFor(card, text);
       if (!g.pass && G.isNoise(g)) {
+        if (wvB) note('That sounded like ' + wvB.ref + '.', 3500);
         var dbgId = openDebugRecord(card, kind, text, via, meta, {
+          wrongVerse: wvB || undefined,
           score: { mode: 'loose', similarity: g.similarity, lengthRatio: g.lengthRatio, heardWords: g.heardWords, targetWords: g.targetWords },
           thresholds: { mode: 'loose', simMin: settings.simMin, lenMin: settings.lenMin, lenMax: settings.lenMax, noiseMaxLengthRatio: 0.25 },
           outcome: 'ignored-noise',
           decision: { pass: null, why: 'ignored as noise: heard only ' + g.heardWords + ' of ' + g.targetWords + ' words (' + g.lengthRatio + ' of the verse length)' } });
         logAttempt({ id: dbgId, ts: nowIso(), cardId: card.id, ref: card.ref, phase: 'block', transcript: text, grade: 'ignored',
-          errors: 0, overridden: [], detail: 'ignored as noise; sim ' + g.similarity + ' len ' + g.lengthRatio, via: via }, { outcome: 'ignored-noise' });
+          errors: 0, overridden: [], detail: 'ignored as noise; sim ' + g.similarity + ' len ' + g.lengthRatio + (wvB ? ', sounded like ' + wvB.ref : ''), via: via }, { outcome: 'ignored-noise' });
         study.result = null; study.mode = 'idle'; study.msg = '';
         renderStudy();
         listenSoon(LISTEN_GAP_MS);
         return;
       }
       var dbgId = openDebugRecord(card, kind, text, via, meta, {
+        wrongVerse: wvB || undefined,
         score: { mode: 'loose', similarity: g.similarity, lengthRatio: g.lengthRatio, heardWords: g.heardWords, targetWords: g.targetWords },
         thresholds: { mode: 'loose', simMin: settings.simMin, lenMin: settings.lenMin, lenMax: settings.lenMax },
         decision: { pass: g.pass, why: g.reasons.length ? g.reasons.join('; ') : 'word match and length are within the thresholds' } });
@@ -626,7 +781,7 @@
       playGradeSound(g.pass);
       logAttempt({ id: dbgId, ts: nowIso(), cardId: card.id, ref: card.ref, phase: 'block', transcript: text, grade: g.pass ? 'pass' : 'fail',
         errors: 0, overridden: [], detail: 'day ' + card.blockDay + ' rep ' + out.card.blockReps + '/' + S.blockTarget(out.card, schedCfg()) +
-          ' sim ' + g.similarity + ' len ' + g.lengthRatio + (g.reasons.length ? ' (' + g.reasons.join('; ') + ')' : ''), via: via });
+          ' sim ' + g.similarity + ' len ' + g.lengthRatio + (g.reasons.length ? ' (' + g.reasons.join('; ') + ')' : '') + (wvB ? ', sounded like ' + wvB.ref : ''), via: via });
       if (g.pass) addMark('new');
       study.hint = 0;
       if (g.pass) {
@@ -644,7 +799,7 @@
           listenSoon(LISTEN_GAP_MS);
         }
       } else {
-        study.result = { kind: kind, text: text, loose: g, out: out, committed: true, day: card.blockDay };
+        study.result = { kind: kind, text: text, loose: g, out: out, committed: true, day: card.blockDay, soundedLike: wvB };
         renderStudy();
         study.timer = setTimeout(resumeAfterBlockFail, BLOCK_FAIL_HOLD_MS);
       }
@@ -868,6 +1023,7 @@
     if (!next) { study.endless = false; toast('No long-term verses to review.'); return; }
     var resuming = !!(resumeId && next.id === resumeId && pool[0] && pool[0].id !== next.id);
     study.cardId = next.id;
+    study.cardShownAt = Date.now();
     bookmarkEndless(next.id, false);
     resetCardUi();
     study.inSession = true;
@@ -1252,7 +1408,7 @@
     // Status line (fixed slot): live words, miss detail, or a message.
     var sc = 's-status', stext = '';
     if (study.mode === 'listening') { stext = study.interim || study.note || ''; if (!study.interim && study.note) sc += ' note'; }
-    else if (blockFail) { stext = shortReason(r.loose && r.loose.reasons); sc += ' bad'; }
+    else if (blockFail) { stext = r.soundedLike ? 'That sounded like ' + r.soundedLike.ref + '.' : shortReason(r.loose && r.loose.reasons); sc += ' bad'; }
     else if (failing) { stext = sum.errors + ' error' + (sum.errors > 1 ? 's' : '') + ': ' + sum.missed + ' missed, ' + sum.extra + ' extra, ' + sum.sub + ' swapped. Tap a flagged word if the mic misheard.'; sc += ' bad'; }
     else if (settling && sum && sum.accepted > 0) { stext = acceptedText(r); sc += ' note'; }
     else if (study.note) { stext = study.note; sc += ' note'; }
@@ -1455,7 +1611,7 @@
     });
   }
   function exportMeta() {
-    return { appVersion: APP_VERSION, userAgent: navigator.userAgent, engine: settings.engine, strictAsr: settings.strictAsr, strictModel: settings.strictModel, lang: settings.lang, saveClips: settings.saveClips !== false, resultsLog: log,
+    return { appVersion: APP_VERSION, userAgent: navigator.userAgent, engine: settings.engine, strictAsr: settings.strictAsr, strictModel: settings.strictModel, closeCheck: settings.closeCheck !== false, closeCheckModel: settings.closeCheckModel, closeCheckPrompt: settings.closeCheckPrompt, closeCheckState: checkState, lang: settings.lang, saveClips: settings.saveClips !== false, resultsLog: log,
       clipsOffThisSession: clipState.off ? clipState.reason : null,
       thresholds: { simMin: settings.simMin, lenMin: settings.lenMin, lenMax: settings.lenMax, silenceMs: settings.silenceMs, correctRepeats: settings.correctRepeats },
       retention: DebugLog.LIMITS };
@@ -1603,7 +1759,8 @@
           today: today,
           getCards: function () { return isDemo() ? null : cards; },
           setCards: function (next) { if (isDemo()) return; cards = next; Store.saveCards(cards, false); },
-          changed: function () { if (tab !== 'settings' && study.mode === 'idle' && !study.result) setTab(); }
+          changed: function () { if (tab !== 'settings' && study.mode === 'idle' && !study.result) setTab(); },
+          isDemo: isDemo, resumeChanged: remoteResume
         });
         window.Cloud.onChange(function (s) { if (s.status !== 'signedIn') location.reload(); });
       }
@@ -1645,6 +1802,19 @@
         'Browser speech shows your words live. Recommended: if it already matched every word, you are graded at once; otherwise Whisper re-reads the recording on your device and the transcript with fewer mistakes counts. Whisper only always waits for Whisper. If Whisper is not ready or fails, browser speech grades. New Verses (the 5-day sequence) always uses browser speech.'));
       cur.appendChild(row('Whisper model for grading', sel('strictModel', [['Xenova/whisper-base.en', 'base.en (accurate, ~75 MB)'], ['Xenova/whisper-tiny.en', 'tiny.en (faster, ~40 MB, less accurate)']])));
       cur.appendChild(h('p', { class: 'dim small', id: 'wgstat' }, whisperStatusText()));
+      cur.appendChild(row('Double-check close misses with a larger model', chk('closeCheck', function (on) {
+        checkState.failed = false; checkState.fails = 0; checkState.err = '';
+        if (on) { checkState.crashes = 0; checkState.phase = checkReady() ? 'ready' : 'idle'; try { localStorage.setItem(CHECK_CRASH_KEY, '0'); } catch (e) {} }
+        renderSettings();
+      }), 'When a Review or Endless attempt is off by 1 to 5 words, whisper-small.en re-reads the recording on your device and its transcript decides. About 250 MB, downloaded once and kept; adds a few seconds on close misses only.'));
+      if (settings.closeCheck !== false) {
+        cur.appendChild(row('Experimental: give the double-check the verse text', sel('closeCheckPrompt', [['off', 'Off (recommended)'], ['guarded', 'Guarded (experimental, can pass real slips)']]),
+          'Warning: in testing on your recordings, telling Whisper which verse to expect made it "hear" the verse when you had slipped (for example "fallen" in Romans 3:23 and "for me" in Galatians 6:14), and it cut some recitations short. Leave this off. Guarded only uses it when one word is off and another recogniser heard that word right.'));
+        var ccst = h('p', { class: 'dim small', id: 'ccstat' }, checkStatusText());
+        cur.appendChild(ccst);
+        if (!checkReady() && checkState.phase !== 'loading' && !checkState.failed) cur.appendChild(h('div', { class: 'actions row' }, h('button', { class: 'btn', onclick: function () { warmChecker('settings', true); refreshCheckStatus(); } }, 'Download now')));
+        setTimeout(refreshCheckStatus, 0);
+      }
     }
     cur.appendChild(row('Whisper model', sel('whisperModel', [['Xenova/whisper-tiny.en', 'tiny.en (fast, ~40 MB)'], ['Xenova/whisper-base.en', 'base.en (more accurate, ~75 MB)']])));
     var st = h('span', { class: 'dim small', id: 'wstat' });
@@ -1799,8 +1969,10 @@
     setDemoMode: setDemoMode, playGradeSound: playGradeSound,
     startEndless: startEndless, stopEndless: stopEndless,
     endlessResume: function () { return Store.loadEndlessResume(isDemo()); },
+    endlessResumeMeta: function () { return Store.loadEndlessResumeMeta ? Store.loadEndlessResumeMeta() : null; },
+    remoteResume: function (m) { remoteResume(m); return study.cardId; },
     debug: {
-      clipState: clipState, whisperState: whisperState, fakeWhisper: function (fn) { asrStub = fn || null; whisperState.failed = false; whisperState.fails = 0; },
+      clipState: clipState, whisperState: whisperState, fakeWhisper: function (fn) { asrStub = fn || null; whisperState.failed = false; whisperState.fails = 0; }, fakeChecker: function (fn) { checkStub = fn || null; checkState.failed = false; checkState.fails = 0; checkState.phase = fn ? 'ready' : 'idle'; }, checkState: checkState,
       suspect: noteClipSuspect, version: APP_VERSION, lastError: function () { return DebugLog.lastError(); },
       buildExport: function () { return DebugLog.buildExport(exportMeta()); },
       exportDebug: function () { var m = document.createElement('p'), r = document.createElement('div'); return exportDebug(m, r).then(function () { return m.textContent; }); }
@@ -1822,7 +1994,8 @@
         today: today,
         getCards: function () { return isDemo() ? null : cards; },
         setCards: function (next) { if (isDemo()) return; cards = next; Store.saveCards(cards, false); },
-        changed: function () { if (tab !== 'settings' && study.mode === 'idle' && !study.result) setTab(); }
+        changed: function () { if (tab !== 'settings' && study.mode === 'idle' && !study.result) setTab(); },
+        isDemo: isDemo, resumeChanged: remoteResume
       });
       window.Cloud.onChange(function (s) { if (s.status !== 'signedIn') location.reload(); });
     }

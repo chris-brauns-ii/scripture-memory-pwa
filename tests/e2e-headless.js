@@ -107,7 +107,8 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   const marksBeforeMiss = await ev('(window.__sm.state().study.marks||[]).length');
   await ev('window.__sm.gradeAttempt("let each of you look not only")');                       // wrong verse
   ok(await ev('window.__sm.state().cards[0].blockReps') === 0, 'block: wrong verse not counted');
-  ok(!(await ev('!!document.querySelector(".result")')) && /Too short|Wrong or too-different|Nothing heard/.test(await ev('document.querySelector(".s-status").textContent')), 'block: miss shows a short reason inline, no result screen');
+  ok(!(await ev('!!document.querySelector(".result")')) && /Too short|Wrong or too-different|Nothing heard|That sounded like/.test(await ev('document.querySelector(".s-status").textContent')), 'block: miss shows a short reason inline, no result screen');
+  ok(/That sounded like Philippians 2:4/.test(await ev('document.querySelector(".s-status").textContent')), 'block (sm-v26): the opening words of another verse are named ("That sounded like Philippians 2:4")');
   ok(!(/Match |Heard:/.test(await ev('document.body.innerText'))), 'block: fail has no percent line or heard quote');
     ok(await ev('(window.__sm.state().study.marks||[]).length') === marksBeforeMiss && await ev('document.querySelectorAll(".tm-row .tm-fail").length') === 0, 'block: a miss adds no tally mark');
   await sleep(2100);
@@ -402,6 +403,26 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   await sleep(250);
   ok(await ev('window.__sm.state().study.cardId') === afterAdvance, 'endless resume: after a reload the session picks up at the same bookmarked verse');
   ok(await ev('JSON.stringify(window.__sm.state().cards.map(c=>({id:c.id,due:c.due,lastAttempt:c.lastAttempt||null,reviewCount:c.reviewCount||0,consecutiveFails:c.consecutiveFails||0,phase:c.phase,pending:c.pendingCorrection||null})))') === dueSnap, 'endless resume: dues are still unchanged');
+  // ---- sm-v26: the bookmark carries a timestamp for cross-device sync; a newer bookmark from another device wins
+  if (!(await ev('window.__sm.state().settings.demoMode === true'))) {
+    const bm = await ev('window.__sm.endlessResumeMeta()');
+    ok(bm && bm.cardId === afterAdvance && bm.at > 0, 'bookmark sync: the bookmark is saved with its time (' + (bm && bm.at) + ')');
+    const other = await ev(`(()=>{ const t=Scheduler.today(window.__sm.state().settings.dayOffset||0); return Scheduler.endlessPool(window.__sm.state().cards, t).map(c=>c.id).filter(id=>id!==${JSON.stringify(afterAdvance)}).slice(0,2); })()`);
+    // another device moved the bookmark after this verse came up: an idle session hops to it
+    await ev(`Store.saveEndlessResume(${JSON.stringify(other[0])}, false, { at: Date.now() + 1000, quiet: true })`);
+    ok(await ev(`window.__sm.remoteResume(window.__sm.endlessResumeMeta())`) === other[0], 'bookmark sync: an idle Endless session picks up a newer bookmark from the other device');
+    ok(await ev('/from your other device/.test(document.body.innerText)'), 'bookmark sync: says it picked up from the other device');
+    // the other device moves on again while this one sits on a verse: Stop here must not drag the bookmark back
+    await ev(`Store.saveEndlessResume(${JSON.stringify(other[1])}, false, { at: Date.now() + 5000, quiet: true })`);
+    await ev('window.__sm.stopEndless()');
+    await sleep(150);
+    ok(await ev('window.__sm.endlessResume()') === other[1], 'bookmark sync: stopping on an unrecited verse keeps the newer bookmark from the other device');
+    await ev('window.__sm.startEndless()');
+    await sleep(250);
+    ok(await ev('window.__sm.state().study.cardId') === other[1], 'bookmark sync: the next session starts at the other device\'s bookmark');
+    const atBefore = await ev('window.__sm.endlessResumeMeta().at');
+    ok(atBefore >= Date.now(), 'bookmark sync: starting at a synced bookmark does not restamp it');
+  }
   // wrap: bookmark the last card in the pool, then finishing it should start at the first
   await ev('window.__sm.stopEndless()');
   const wrap = await ev(`(()=>{
@@ -440,7 +461,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
     const r0 = real[0];
     const need = ['id', 'ts', 'cardId', 'ref', 'translation', 'kind', 'stage', 'engine', 'refText', 'transcript', 'interim', 'score', 'thresholds', 'decision', 'overrides', 'hint', 'typed', 'durations', 'appVersion', 'userAgent', 'clip', 'session'];
     ok(need.every(k => k in r0), 'debug log: a record has every field (' + need.filter(k => !(k in r0)).join(',') + ' missing)');
-    ok(r0.appVersion === 'sm-v25.1' && /HeadlessChrome|Chrome/.test(r0.userAgent), 'debug log: app version and user agent are recorded');
+    ok(r0.appVersion === 'sm-v26' && /HeadlessChrome|Chrome/.test(r0.userAgent), 'debug log: app version and user agent are recorded');
     ok(r0.decision.pass === true && r0.thresholds.mode === 'strict' && r0.score.errors === 0 && r0.final && r0.final.pass === true && r0.committed === true, 'debug log: strict decision, thresholds, score and committed outcome recorded');
     ok(r0.interim.length >= 1 && r0.durations.listenMs > 0 && r0.durations.firstResultMs > 0 && r0.durations.timeToResultMs > 0, 'debug log: interim transcripts and listen / result timings recorded');
     ok(r0.clip.stored === true && r0.clip.bytes > 500 && /webm|mp4|ogg/.test(r0.clip.mime) && r0.clip.status === 'recorded', 'debug log: the fake mic clip is linked to the record (' + r0.clip.bytes + ' bytes, ' + r0.clip.mime + ')');
@@ -808,6 +829,36 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
     await ev('window.__fakeSpeech.say = ""'); await ev('window.__sm.state().settings.autoListen=false'); await sleep(300);
     await ev('window.__sm.stopEndless()'); await sleep(200);
   }
+  // ---- sm-v26 close-miss checker (larger Whisper decides 1-5 word misses)
+  {
+    const CK = 'window.__sm.debug.fakeChecker(async (clip, o) => { window.__ckCalls = (window.__ckCalls||[]).concat(o && o.prompt ? "prompted" : "plain"); const t = o && o.prompt ? window.__ckp : window.__ck; return t == null ? { error: "ck boom", ms: 3 } : { text: t, ms: 11, inferMs: 9, audioMs: 4000 }; });';
+    const base = reset + OK_STUB + ';window.__sm.state().settings.strictAsr="either"; window.__sm.state().settings.closeCheck=true; window.__sm.state().settings.closeCheckPrompt="off"; window.__ckCalls=[];';
+    const humble = t => t.replace('humility', 'humble');
+    let r = await hy(humble, humble, base + CK + `window.__ck=null;window.__ckp=null;` + `(()=>{ const t=window.__sm.state().cards.find(x=>x.ref===${JSON.stringify(REF)}).text; window.__ck=t; })()`);
+    ok(r.rec && r.rec.asr.used === 'checker' && r.rec.engine === 'webspeech+checker' && r.rec.decision.pass === true && r.rec.asr.check && r.rec.asr.check.ran === true && r.rec.asr.check.errors === 0 && r.rec.asr.check.before.errors === 1 && r.rec.asr.check.inferMs === 9 && r.rec.asr.check.ms === 11,
+      'checker: both recognisers heard "humble" (1 error), the larger model heard the verse -> it decides, pass; model, times and the first verdict are logged ' + JSON.stringify(r.rec && r.rec.asr.check));
+    ok(r.rec && r.rec.asr.loads && 'checker' in r.rec.asr.loads && 'base' in r.rec.asr.loads, 'checker: load timings ride on the attempt record (asr.loads)');
+    r = await hy(humble, humble, base + CK + 'window.__ck=null;' + `(()=>{ const t=window.__sm.state().cards.find(x=>x.ref===${JSON.stringify(REF)}).text; window.__ck=t.replace('humility','humble'); })()`);
+    ok(r.rec && r.rec.asr.used === 'checker' && r.rec.decision.pass === false && r.rec.asr.check.errors === 1, 'checker: a slip the larger model also hears stays a miss');
+    r = await hy(humble, humble, base + CK + 'window.__ck=null;');
+    ok(r.rec && r.rec.asr.used === 'webspeech' && r.rec.decision.pass === false && /ck boom/.test(r.rec.asr.check.error) && /kept the first verdict/.test(r.rec.asr.check.why), 'checker: an error keeps the first verdict and logs why ' + JSON.stringify(r.rec && r.rec.asr.check));
+    await ev('window.__sm.debug.checkState.failed=false; window.__sm.debug.checkState.fails=0');
+    r = await hy(t => t, humble, base + CK);
+    ok(r.rec && r.rec.decision.pass === true && !r.rec.asr.check && (await ev('window.__ckCalls.length')) === 0, 'checker: a perfect browser-speech match never waits for it');
+    r = await hy(t => t.split(' ').slice(0, 6).join(' ') + ' and so on and so forth', t => t.split(' ').slice(0, 6).join(' ') + ' and so on and so forth', base + CK + 'window.__ck="x";');
+    ok(r.rec && r.rec.decision.pass === false && !r.rec.asr.check && (await ev('window.__ckCalls.length')) === 0, 'checker: more than 5 errors is not a close miss; not consulted');
+    r = await hy(humble, humble, base + 'window.__sm.debug.fakeChecker(null); window.__sm.state().settings.closeCheckModel="Xenova/whisper-small.en";');
+    ok(r.rec && r.rec.decision.pass === false && /not ready/.test(r.rec.asr.check && r.rec.asr.check.why), 'checker: not downloaded yet -> first verdict stands, reason logged');
+    r = await hy(humble, humble, base + CK + 'window.__sm.state().settings.closeCheck=false;' + `(()=>{ const t=window.__sm.state().cards.find(x=>x.ref===${JSON.stringify(REF)}).text; window.__ck=t; })()`);
+    ok(r.rec && r.rec.decision.pass === false && !r.rec.asr.check && (await ev('window.__ckCalls.length')) === 0, 'checker: Settings toggle off -> never consulted');
+    // guarded prompt seeding
+    const G1 = `(()=>{ const t=window.__sm.state().cards.find(x=>x.ref===${JSON.stringify(REF)}).text; window.__ck=t.replace('humility','humble'); window.__ckp=t; })()`;
+    r = await hy(humble, t => t.replace('selfish', 'shellfish'), base + CK + 'window.__sm.state().settings.closeCheckPrompt="guarded";' + G1);
+    ok(r.rec && r.rec.decision.pass === true && r.rec.asr.check.promptAccepted === true && (await ev('window.__ckCalls.join()')) === 'plain,prompted', 'guarded seeding: the prompted fix of "humility" is accepted because base.en heard "humility" right ' + JSON.stringify(r.rec && r.rec.asr.check));
+    r = await hy(humble, humble, base + CK + 'window.__sm.state().settings.closeCheckPrompt="guarded";' + G1);
+    ok(r.rec && r.rec.decision.pass === false && r.rec.asr.check.promptAccepted === false && r.rec.asr.check.promptErrors === 0, 'guarded seeding: every recogniser heard "humble", so the prompted "fix" is NOT accepted (a real slip stays a miss)');
+    await ev('window.__sm.debug.fakeChecker(null); window.__sm.state().settings.closeCheckPrompt="off"');
+  }
   // Clip heuristic: a loud listen with no result is a suspect, not a verdict
   {
     await ev(`(()=>{ const d=window.__sm.debug; d.fakeWhisper(null); d.clipState.off=false; d.clipState.reason=''; d.clipState.suspects=0; })()`);
@@ -829,7 +880,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   }
 
   ok(await ev('document.fonts.ready.then(()=>document.fonts.check("16px Newsreader") && document.fonts.check("16px Vollkorn") && document.fonts.check("16px Hanken Grotesk"))'), 'self-hosted Newsreader, Vollkorn and Hanken Grotesk are loaded');
-  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v25.1"))'), 'service worker cache is sm-v25.1 (includes fonts)');
+  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v26"))'), 'service worker cache is sm-v26 (includes fonts)');
   ok(errors.length === 0, 'no JS errors/console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(fails ? `\n${fails} FAILED` : '\nAll e2e checks passed');
   ws.close(); ch.kill(); await sleep(300); try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}

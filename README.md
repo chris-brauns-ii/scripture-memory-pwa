@@ -124,3 +124,13 @@ Once signed in, the app uploads every attempt and its audio clip, syncs card pro
 
 ## Regression dashboard
 `npm run dashboard` opens a local web UI (http://localhost:4317) that runs the unit tests, the headless-Chrome e2e and a grading replay of recorded attempts, with live logs and run history. No install step. Details and Mac prerequisites: [`dashboard/README.md`](dashboard/README.md).
+
+## sm-v26: close-miss double-check, wrong-verse openings, shared bookmark
+
+- **Double-check close misses.** Review/Endless grading is unchanged first: browser speech, then Whisper base.en if it was not perfect, fewer errors wins. New: if the best result is 1–5 wrong words, the app re-reads the clip with **Whisper small.en** (on the device, `Xenova/whisper-small.en`, quantized, about 249 MB) and that result decides. The screen says "double-checking…" meanwhile. medium.en (776 MB) is too big for iPhone Safari; distil-small.en keeps small's encoder, so it saves no memory. transformers.js stays at 2.17.2 (v3 used no less memory in WASM here; WebGPU could not be tested).
+- **Download and cache.** The model downloads once into the `transformers-cache` Cache Storage bucket (the service worker leaves it alone and never deletes it). It warms in the background after first use, or on Wi-Fi, never on cellular/Data Saver. Settings > Whisper grading: on/off switch, a status line (downloaded size, ready or not) and **Download now**. If it fails to load, runs out of memory, times out (30 s) or crashes the page, the first verdict stands; one crash pauses it until you switch it back on.
+- **Verse prompt: off.** Feeding the expected verse to Whisper (`<|startofprev|>`) hid real slips in the backtest ("fallen" in Romans 3:23, "for me" in Galatians 6:14, extra "the" in Romans 10:9, Galatians 2:20, Proverbs 5:21, Romans 5:8) and cut some recitations short. It is kept only as an off-by-default experimental "Guarded" setting with a warning.
+- **inequity = iniquity** (sound-alike, accepted).
+- **Half-finished wrong verses.** "Oh God, you are my…" on Psalm 49:5 now says "That sounded like Psalm 63:1", including in New Verses blocks. The card's own opening never triggers it. Translation notes are not shown for words inside a long stretch that left the verse.
+- **Shared Endless bookmark.** The bookmark syncs through `public.user_prefs` (owner-only RLS), newest wins, so Mac and iPhone pick up at the same verse.
+- **Debug log.** Strict attempts record `asr.check` (model, load ms, from network, download bytes, inference ms, audio ms, text, errors) and `asr.loads`.

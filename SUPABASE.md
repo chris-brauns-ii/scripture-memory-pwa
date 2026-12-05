@@ -43,6 +43,7 @@ Supabase's built-in mailer allows only a few emails an hour, and only to address
 | `public.verses` | the verse list (id like `lib-psalm-49-5`, card_number, reference, text, translation, memorized, notes) | authenticated: select |
 | `public.attempts` | one row per recite attempt: `id` (deterministic uuid), `user_id`, `verse_id`, `mode`, `recognized_text`, `graded_correct`, `audio_clip_url` (storage path), `details` (the full debug record), `created_at` | owner: select, insert |
 | `public.card_state` | card progress per device-independent card: `(user_id, card_id)` primary key, `state` jsonb (the whole card), `updated_at` (last write wins) | owner: select, insert, update |
+| `public.user_prefs` (sm-v26) | one row per user: `user_id` primary key, `endless_resume` jsonb `{cardId, finished, from, at}` (the Endless bookmark), `updated_at`. Migration: `supabase/migrations/20261205180000_sm26_user_prefs_endless_bookmark.sql` | owner: select, insert, update |
 | storage bucket `attempt-audio` (private) | clips at `<user id>/<attempt id>.<webm\|m4a\|...>` | owner folder: insert, select |
 
 `public.card_state` was created with:
@@ -67,6 +68,7 @@ create policy "card_state update own" on public.card_state for update to authent
 * **Offline**: a cached session stays signed in. Sync resumes when the network is back. A failed refresh caused by the network does not sign you out.
 * **Attempts**: once an attempt record is 90 seconds old (so word overrides have settled) it is uploaded: clip first (`attempt-audio/<uid>/<uuid>.<ext>`), then the row (`ON CONFLICT DO NOTHING`). The row id is derived from the user id and the on-device record id, so a retry can never duplicate. Failures retry with 30 s, 60 s, ... (max 1 h) backoff; the queue survives restarts. Attempts recorded before first sign-in are backfilled. Demo-mode attempts never upload. Attempts on custom cards (not in `public.verses`) upload with `verse_id` null.
 * **Progress**: each card has a last-changed time kept on the device; on every sync the newer side wins per card (ties go to the server). A never-touched library card is not uploaded. A new device downloads progress it does not have. Deleting a custom card is synced as a tombstone.
+* **Endless bookmark** (sm-v26): saved on the device with the time it last moved, and in `public.user_prefs`. It syncs on launch, sign-in, Sync now, coming back to the app (visibilitychange) and a couple of seconds after it changes. The newer side wins; the device copy is the offline fallback. An idle Endless session hops to a newer bookmark from the other device; stopping on a verse you did not recite never drags a newer bookmark back.
 * **Verses**: when signed in the app reads `public.verses` (cached on the device, bundled `library-verses.js` is the offline fallback). Add or fix a verse with SQL and every signed-in device picks it up on its next sync; schedule and history are never touched. A verse with id `lib-foo` that already exists on the device is updated in place (ref, text, translation, notes, card number).
 
 ## Queries for the maintainer

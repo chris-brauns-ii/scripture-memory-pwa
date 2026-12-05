@@ -53,7 +53,7 @@
   // ---------- debug log (on-device, IndexedDB) ----------
   // One record per recite attempt, written at the same moments the existing results log is. Recording never touches grading,
   // scheduling or the UI: every write is asynchronous, queued and failure-tolerant.
-  var APP_VERSION = 'sm-v22';
+  var APP_VERSION = 'sm-v23';
   var SESSION_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   var VOICE_RMS = 0.02;
   var clipState = { off: false, reason: '', suspects: 0 };   // off: a recorder failure turned clip capture off for this session
@@ -212,6 +212,37 @@
     if (k == null || k === false) return;
     if (Array.isArray(k)) { k.forEach(function (x) { add(e, x); }); return; }
     e.appendChild(typeof k === 'object' ? k : document.createTextNode(String(k)));
+  }
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+  function svgEl(tag, attrs) {
+    var e = document.createElementNS(SVG_NS, tag);
+    Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, attrs[k]); });
+    for (var i = 2; i < arguments.length; i++) if (arguments[i]) e.appendChild(arguments[i]);
+    return e;
+  }
+  function iconSvg(kind) {
+    var a = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.75', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' };
+    if (kind === 'practice') {
+      return svgEl('svg', Object.assign({}, a, { fill: 'currentColor', stroke: 'none' }), svgEl('path', { d: 'M8 5.2v13.6L19.5 12z' }));
+    }
+    if (kind === 'edit') {
+      return svgEl('svg', a, svgEl('path', { d: 'M12 20h9' }), svgEl('path', { d: 'M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z' }));
+    }
+    if (kind === 'restart') {
+      return svgEl('svg', a, svgEl('path', { d: 'M3 12a9 9 0 1 0 3-6.7' }), svgEl('path', { d: 'M3 4v5h5' }));
+    }
+    return svgEl('svg', a, svgEl('path', { d: 'M4 7h16' }), svgEl('path', { d: 'M9 7V5h6v2' }), svgEl('path', { d: 'M18 7l-1 14H7L6 7' }), svgEl('path', { d: 'M10 11v6M14 11v6' }));
+  }
+  function iconBtn(kind, label, props) {
+    props = props || {};
+    var danger = !!props.danger;
+    var next = {};
+    Object.keys(props).forEach(function (k) { if (k !== 'danger' && k !== 'class') next[k] = props[k]; });
+    next.type = next.type || 'button';
+    next.class = 'icon-btn' + (danger ? ' danger' : '') + (props.class ? ' ' + props.class : '');
+    next['aria-label'] = label;
+    next.title = label;
+    return h('button', next, iconSvg(kind));
   }
   function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
   function pct(x) { return Math.round(x * 100) + '%'; }
@@ -1289,17 +1320,18 @@
     cards.forEach(function (c0) {
       var c = S.syncBlock(c0, t, schedCfg()), d = S.describe(c, t, schedCfg()), due = S.isDue(c, t, schedCfg());
       list.appendChild(h('article', { class: 'vrow' },
-        h('div', { class: 'vhead' }, h('h3', { class: 'vref' }, c.ref), c.translation ? h('span', { class: 'tr' }, c.translation) : null, due ? h('span', { class: 'due' }, 'Due') : null),
+        h('div', { class: 'vtop' },
+          h('div', { class: 'vhead' }, h('h3', { class: 'vref' }, c.ref), c.translation ? h('span', { class: 'tr' }, c.translation) : null, due ? h('span', { class: 'due' }, 'Due') : null),
+          h('div', { class: 'vact' },
+            iconBtn('practice', 'Practice', { onclick: function () { study.free = true; study.cardId = c.id; study.correction = null; resetCardUi(); study.inSession = true; tab = 'study'; setTab(); } }),
+            iconBtn('edit', 'Edit', { onclick: function () { editing = c.id; renderVerses(); window.scrollTo(0, 0); } }),
+            iconBtn('restart', 'Restart', { onclick: function () { if (confirm('Restart ' + c.ref + ' at day 1?')) { replaceCard(S.toBlock(c, today())); renderVerses(); } } }),
+            iconBtn('delete', 'Delete', { danger: true, onclick: function () { if (confirm('Delete ' + c.ref + '? (Its log entries are kept.)')) { cards = cards.filter(function (x) { return x.id !== c.id; }); saveCards(); if (study.cardId === c.id) study.cardId = null; renderVerses(); } } }))),
         h('p', { class: 'vstage' }, d.label, h('span', { class: 'vmeta' },
           (c.cardNumber ? ' · Card ' + c.cardNumber + '. ' : ' · ') +
           (c.memorized ? 'Memorized ' + c.memorized + '. ' : '') +
           d.detail.replace(' · ', ', '))),
-        h('p', { class: 'vtext' }, c.text),
-        h('div', { class: 'actions row vact' },
-          h('button', { class: 'btn', onclick: function () { study.free = true; study.cardId = c.id; study.correction = null; resetCardUi(); study.inSession = true; tab = 'study'; setTab(); } }, 'Practice'),
-          h('button', { class: 'btn', onclick: function () { editing = c.id; renderVerses(); window.scrollTo(0, 0); } }, 'Edit'),
-          h('button', { class: 'btn', onclick: function () { if (confirm('Restart ' + c.ref + ' at day 1?')) { replaceCard(S.toBlock(c, today())); renderVerses(); } } }, 'Restart'),
-          h('button', { class: 'btn danger', onclick: function () { if (confirm('Delete ' + c.ref + '? (Its log entries are kept.)')) { cards = cards.filter(function (x) { return x.id !== c.id; }); saveCards(); if (study.cardId === c.id) study.cardId = null; renderVerses(); } } }, 'Delete'))));
+        h('p', { class: 'vtext' }, c.text)));
     });
     view.appendChild(list);
   }

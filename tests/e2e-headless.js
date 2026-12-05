@@ -208,6 +208,11 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(/History/.test(await ev('document.body.innerText')) && await ev('!![...document.querySelectorAll("button")].find(b=>/Clear log/.test(b.textContent))'), 'log: Clear log is still available');
   ok(await ev('!!document.querySelector(".tally-five, .tally-one, .tally-miss")'), 'log: dated tally marks render from the demo history');
   await ev('window.__sm.setTab("verses")');
+  const icons = await ev(`(()=>{ const row=document.querySelector(".vrow"); const btns=[...row.querySelectorAll(".icon-btn")].map(b=>({label:b.getAttribute("aria-label"), title:b.title, danger:b.classList.contains("danger"), w:Math.round(b.getBoundingClientRect().width), h:Math.round(b.getBoundingClientRect().height), hasSvg:!!b.querySelector("svg")})); const vact=row.querySelector(".vact").getBoundingClientRect(); const vref=row.querySelector(".vref").getBoundingClientRect(); return {n:btns.length, btns, rightOfRef: vact.left >= vref.right - 8, labels: btns.map(b=>b.label)}; })()`);
+  ok(icons.n === 4 && icons.labels.join(',') === 'Practice,Edit,Restart,Delete', 'verses: four icon buttons Practice, Edit, Restart, Delete');
+  ok(icons.btns.every(b => b.hasSvg && b.title === b.label && b.w >= 40 && b.h >= 40), 'verses: icon buttons have an svg, a tooltip, and a 40px touch target');
+  ok(icons.btns[3].danger && !icons.btns[0].danger, 'verses: Delete is the red danger icon');
+  ok(icons.rightOfRef, 'verses: actions sit to the right of the reference');
   await ev(`(()=>{const i=document.querySelectorAll("form input");i[0].value="Psalm 1:1";i[1].value="KJV";document.querySelector("form textarea").value="1 Blessed is the man [a] that walketh not";document.querySelector("form").dispatchEvent(new Event("submit",{cancelable:true}));})()`);
   const added = await ev('window.__sm.state().cards.find(c=>c.ref==="Psalm 1:1")');
   ok(added && added.text === 'Blessed is the man that walketh not' && added.phase === 'block', 'paste-your-own verse added & cleaned');
@@ -435,7 +440,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
     const r0 = real[0];
     const need = ['id', 'ts', 'cardId', 'ref', 'translation', 'kind', 'stage', 'engine', 'refText', 'transcript', 'interim', 'score', 'thresholds', 'decision', 'overrides', 'hint', 'typed', 'durations', 'appVersion', 'userAgent', 'clip', 'session'];
     ok(need.every(k => k in r0), 'debug log: a record has every field (' + need.filter(k => !(k in r0)).join(',') + ' missing)');
-    ok(r0.appVersion === 'sm-v22' && /HeadlessChrome|Chrome/.test(r0.userAgent), 'debug log: app version and user agent are recorded');
+    ok(r0.appVersion === 'sm-v23' && /HeadlessChrome|Chrome/.test(r0.userAgent), 'debug log: app version and user agent are recorded');
     ok(r0.decision.pass === true && r0.thresholds.mode === 'strict' && r0.score.errors === 0 && r0.final && r0.final.pass === true && r0.committed === true, 'debug log: strict decision, thresholds, score and committed outcome recorded');
     ok(r0.interim.length >= 1 && r0.durations.listenMs > 0 && r0.durations.firstResultMs > 0 && r0.durations.timeToResultMs > 0, 'debug log: interim transcripts and listen / result timings recorded');
     ok(r0.clip.stored === true && r0.clip.bytes > 500 && /webm|mp4|ogg/.test(r0.clip.mime) && r0.clip.status === 'recorded', 'debug log: the fake mic clip is linked to the record (' + r0.clip.bytes + ' bytes, ' + r0.clip.mime + ')');
@@ -783,7 +788,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   }
 
   ok(await ev('document.fonts.ready.then(()=>document.fonts.check("16px Newsreader") && document.fonts.check("16px Vollkorn") && document.fonts.check("16px Hanken Grotesk"))'), 'self-hosted Newsreader, Vollkorn and Hanken Grotesk are loaded');
-  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v22"))'), 'service worker cache is sm-v22 (includes fonts)');
+  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v23"))'), 'service worker cache is sm-v23 (includes fonts)');
   ok(errors.length === 0, 'no JS errors/console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(fails ? `\n${fails} FAILED` : '\nAll e2e checks passed');
   ws.close(); ch.kill(); await sleep(300); try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}

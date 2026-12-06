@@ -17,7 +17,7 @@ test('migration: a stored "whisper" that was never chosen becomes "either"; an e
   assert.equal(Store.migrateSettings({ strictAsr: 'whisper', strictAsrChosen: true }).settings.strictAsr, 'whisper');
   assert.equal(Store.migrateSettings({ strictAsr: 'webspeech' }).settings.strictAsr, 'webspeech');
   const once = Store.migrateSettings({ strictAsr: 'whisper' }).settings;
-  assert.equal(once.settingsVer, 25);
+  assert.ok(once.settingsVer >= 25);
   once.strictAsr = 'whisper';   // picked again later without the flag (old UI) -> a v25 save is not re-migrated
   assert.equal(Store.migrateSettings(once).settings.strictAsr, 'whisper');
   assert.equal(Store.migrateSettings(once).changed, false);

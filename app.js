@@ -53,7 +53,7 @@
   // ---------- debug log (on-device, IndexedDB) ----------
   // One record per recite attempt, written at the same moments the existing results log is. Recording never touches grading,
   // scheduling or the UI: every write is asynchronous, queued and failure-tolerant.
-  var APP_VERSION = 'sm-v26';
+  var APP_VERSION = 'sm-v26-notecard';
   var SESSION_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   var VOICE_RMS = 0.02;
   var clipState = { off: false, reason: '', suspects: 0 };   // off: a recorder failure turned clip capture off for this session
@@ -309,8 +309,13 @@
     }, ms == null ? LISTEN_GAP_MS : ms);
   }
 
+  // Dates are written the way they are on the cards and the 1991 sheet: m/d/yy, forward slashes, no leading zeros.
   function mdy(d) {
-    return (d.getMonth() + 1) + '-' + d.getDate() + '-' + String(d.getFullYear()).slice(-2);
+    return (d.getMonth() + 1) + '/' + d.getDate() + '/' + String(d.getFullYear()).slice(-2);
+  }
+  function mdyIso(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
+    return m ? (+m[2]) + '/' + (+m[3]) + '/' + m[1].slice(-2) : '';
   }
   function svgMark(cls, viewBox, inner) {
     var s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -344,6 +349,23 @@
       if (pulseLast && idx === marks.length - 1) m.classList.add('tally-new');
       wrap.appendChild(m);
     });
+    return wrap;
+  }
+  /** Pad tally: groups of five (four uprights + one diagonal), partial groups uprights only. Passes only: misses are never marked. */
+  function padTally(n, seed) {
+    var wrap = h('span', { class: 'tally-marks pad-marks' }), i, k, idx = 0;
+    function jit(a, b) { return lerpJ(idx, seed, a, b); }
+    for (i = 0; i < n; i += 5) {
+      // tokens.json: 14px tall strokes, ~3px pitch, 1.3px ink, slight hand jitter
+      var cnt = Math.min(5, n - i), w = cnt === 5 ? 13 : 1.5 + Math.min(cnt, 4) * 3;
+      var svg = svgNode('svg', { class: cnt === 5 ? 'tally-five' : 'tally-one', viewBox: '0 0 ' + w.toFixed(1) + ' 16', width: w.toFixed(1), height: '16', 'aria-hidden': 'true' });
+      for (k = 0; k < Math.min(cnt, 4); k++) {
+        var x = 1.7 + k * 3 + jit(-0.25, 0.25); idx++;
+        svg.appendChild(svgNode('path', { d: qPath(x, 1.4 + jit(-0.3, 0.3), x + jit(-0.4, 0.4), 15 + jit(-0.3, 0.3), idx, seed) }));
+      }
+      if (cnt === 5) { idx++; svg.appendChild(svgNode('path', { class: 'slash', d: qPath(0.3, 12.6 + jit(-0.4, 0.4), 12.7, 3.6 + jit(-0.4, 0.4), idx, seed + 3) })); }
+      wrap.appendChild(svg);
+    }
     return wrap;
   }
   function tallyDayRow(date, pass, fail, pulseLast) {
@@ -441,6 +463,33 @@
   }
 
   function currentCard() { return study.cardId ? cardById(study.cardId) : null; }
+
+  // ---------- note-card helpers ----------
+  function reviewedToday() { var t = today(), cfg = schedCfg(); return cards.filter(function (c) { return c.phase === 'review' && c.lastAttempt === t && !S.isDue(c, t, cfg); }).length; }
+  /** The small-caps line above the card: what kind of card this is (left) and where you are (right). */
+  function queueLine(card) {
+    var t = today(), cfg = schedCfg(), c = card ? S.syncBlock(card, t, cfg) : null;
+    if (study.endless) return { label: 'Endless review', pos: ((study.endlessSeen || []).length + 1) + ' of ' + longTermCards().length };
+    if (study.free) return { label: 'Free practice', pos: '' };
+    if (!c) return { label: '', pos: '' };
+    if (study.correction) return { label: 'Review', pos: '' };
+    if (c.phase === 'block') return { label: 'New verse \u00b7 day ' + c.blockDay + ' of 5', pos: c.blockReps + ' of ' + S.blockTarget(c, cfg) };
+    var due = dueCards().length, done = reviewedToday();
+    return { label: 'Review', pos: due ? (done + 1) + ' of ' + (done + due) : '' };
+  }
+  function fillCorner(el, card) {
+    clear(el);
+    var date = card ? mdyIso(card.memorized || card.created) : '';
+    var num = card && card.cardNumber != null && card.cardNumber !== '' ? String(card.cardNumber).replace(/^No\.?\s*/i, '') : '';
+    if (date) el.appendChild(h('span', { class: 'nc-date' }, date));
+    if (num) el.appendChild(h('span', { class: 'nc-num' }, num));
+    return el;
+  }
+  function stackOf(cardEl) {
+    return h('div', { class: 'nc-stack' }, cardEl, h('i', { class: 'nc-lip l1', 'aria-hidden': 'true' }), h('i', { class: 'nc-lip l2', 'aria-hidden': 'true' }), h('i', { class: 'nc-lip l3', 'aria-hidden': 'true' }));
+  }
+  var NUM_WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
+  function differsText(n) { return n === 1 ? 'One word differs.' : (NUM_WORDS[n] || String(n)) + ' words differ.'; }
 
   function resetCardUi() {
     clearTimeout(study.timer); study.result = null; study.hint = 0; study.interim = ''; study.msg = ''; study.mode = 'idle'; study.banner = study.banner || '';
@@ -673,7 +722,7 @@
     study.sess = Speech.listen({
       engine: settings.engine, lang: settings.lang, silenceMs: settings.silenceMs, model: settings.whisperModel,
       recordClip: clipWanted(), onClipFailure: noteClipFailure, onClipSuspect: noteClipSuspect,
-      onInterim: function (t) { study.interim = t; var n = document.getElementById('interim'); if (n) n.textContent = t || '…'; },
+      onInterim: function (t) { study.interim = t; },   // kept for the debug log only: live words are not shown (no judging mid-verse)
       onState: function (s, p) {
         if (s === 'model') {
           var pr = p && p.progress != null ? Math.round(p.progress) + '%' : (p && p.status) || '';
@@ -931,7 +980,10 @@
     close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
     mic: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>',
     check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
-    cross: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>'
+    cross: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>',
+    stop: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" class="fill"/></svg>',
+    arrow: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 7l5 5-5 5"/></svg>',
+    again: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5v4h4"/></svg>'
   };
   function icon(name, cls) { var s = document.createElement('span'); s.className = 'ico' + (cls ? ' ' + cls : ''); s.innerHTML = ICONS[name]; return s; }
   function localDate(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
@@ -1130,29 +1182,30 @@
   function renderToday(card) {
     var t = today(), cfg = schedCfg();
     if (study.banner) view.appendChild(h('div', { class: 'banner', role: 'status', onclick: function () { study.banner = ''; renderStudy(); } }, study.banner));
-    view.appendChild(mast('Scripture', prettyDate(new Date())));
+    var mic = h('span', { class: 'ico', 'aria-hidden': 'true' }); mic.innerHTML = ICONS.mic;
 
     if (!card) {
       var upcoming = cards.filter(function (c) { return c.phase === 'review'; }).map(function (c) { return c.due; })
         .concat(cards.filter(function (c) { return c.phase === 'block'; }).map(function (c) { return S.addDays(c.blockDate, 1); })).sort();
       var canEndless = longTermCards().length > 0;
-      view.appendChild(h('article', { class: 'hero done' },
-        h('h3', { class: 'ref' }, cards.length ? 'All done for today' : 'No verses yet'),
-        cards.length ? h('p', { class: 'detail' }, 'Next verses are due ' + (upcoming[0] ? (upcoming[0] <= t ? 'now' : 'on ' + upcoming[0]) : 'later') + '.' + (canEndless ? ' You can keep going with long-term verses without changing their due dates.' : '')) : h('p', { class: 'detail' }, 'Add a verse in the Verses tab.'),
+      var goVerses = function () { tab = 'verses'; setTab(); };
+      view.appendChild(h('section', { class: 'hero done nc-screen' },
+        h('div', { class: 'nc-count' }, h('span', { class: 'nc-label' }, 'Today'), h('span', { class: 'nc-pos' }, mdy(new Date()))),
+        stackOf(h('article', { class: 'nc-card' }, h('div', { class: 'nc-face nc-front nc-done' },
+          h('h3', { class: 'ref' }, cards.length ? 'All done for today' : 'No verses yet')))),
+        h('p', { class: 'detail nc-note' }, cards.length ? 'Next verses are due ' + (upcoming[0] ? (upcoming[0] <= t ? 'now' : 'on ' + mdyIso(upcoming[0])) : 'later') + '.' + (canEndless ? ' Endless review keeps going with long-term verses and leaves their due dates alone.' : '') : 'Add a verse in the Verses tab.'),
         sessionTallyBlock(),
-        canEndless ? h('button', { class: 'btn primary big begin', onclick: startEndless, 'aria-label': 'Start endless review' }, 'Endless review') : (cards.length ? h('button', { class: 'btn', onclick: function () { tab = 'verses'; setTab(); } }, 'Practice') : null)));
+        h('div', { class: 'nc-dock' },
+          canEndless ? h('button', { class: 'btn primary big begin', onclick: startEndless, 'aria-label': 'Start endless review' }, 'Endless review')
+            : h('button', { class: 'btn primary big', onclick: goVerses }, cards.length ? 'Practice' : 'Add a verse'))));
     } else {
-      var d = S.describe(card, t, cfg), inBlock = card.phase === 'block' && !study.free;
-      view.appendChild(h('article', { class: 'hero ' + (d.stage === 'recovery' ? 'rec' : card.phase) },
-        h('p', { class: 'stage' }, study.free ? 'Free practice, ' + d.label : d.label),
-        refHeading(card.ref, 'h3'),
-        inBlock ? dayPips(card, cfg) : null,
-        h('button', { class: 'btn primary big begin', onclick: beginSession, 'aria-label': 'Begin ' + card.ref }, 'Begin')));
+      var c = S.syncBlock(card, t, cfg), q = queueLine(c), d = S.describe(card, t, cfg);
+      view.appendChild(h('section', { class: 'hero nc-screen ' + (d.stage === 'recovery' ? 'rec' : card.phase) },
+        h('div', { class: 'nc-count' }, h('span', { class: 'nc-label stage' }, q.label), h('span', { class: 'nc-pos' }, q.pos)),
+        stackOf(h('article', { class: 'nc-card' }, h('div', { class: 'nc-face nc-front' }, fillCorner(h('p', { class: 'nc-corner' }), c), refHeading(card.ref, 'h3')))),
+        h('div', { class: 'nc-dock' }, h('button', { class: 'btn primary big begin', onclick: beginSession, 'aria-label': 'Begin ' + card.ref }, mic, h('span', null, 'Recite')))));
     }
-    view.appendChild(renderPathBar(card));
     if (isDemo()) view.appendChild(renderDemoDeck());
-    else view.appendChild(h('div', { class: 'demo-cta' },
-      h('button', { class: 'btn', onclick: function () { setDemoMode(true, true); } }, 'Demo')));
   }
 
   // ---------- persistent recite view ----------
@@ -1160,6 +1213,7 @@
   function rvAttached() { return !!(rv && rv.root && rv.root.parentNode === view); }
 
   function orbPressed() {
+    if (study.mode === 'result' && study.result) { if (study.result.kind === 'block') resumeAfterBlockFail(); else nextPressed(); return; }
     if (study.mode === 'listening') stopListening();
     else if (study.mode === 'idle') { study.paused = false; study.idleRetries = 0; study.msg = ''; startListening(); }
   }
@@ -1174,6 +1228,17 @@
     if (study.mode === 'result') { study.paused = true; nextPressed(); return; }
     pauseAuto(); renderStudy();
   }
+  /** "Next card" under a miss: keep the result, leave the correct repeats for later and move on (they come back with the card). */
+  function nextCardPressed() {
+    clearTimeout(study.timer);
+    var r = study.result;
+    if (r && !r.committed && r.diff && currentCard()) commitResult();
+    study.result = null; study.mode = 'idle';
+    var others = dueCards().filter(function (c) { return c.id !== study.cardId; }).length;
+    if (study.free) study.free = false;
+    if (study.endless || others) study.correction = null;
+    advance();
+  }
   function skipCard() {
     if (study.mode === 'result') return;
     if (study.endless) { advance(); return; }
@@ -1184,14 +1249,21 @@
   function mountRecite() {
     var n = {};
     n.stop = h('button', { class: 's-close', onclick: closeSession, 'aria-label': 'Stop session' }, 'Stop');
+    n.demo = h('span', { class: 'demo-flag', hidden: true }, 'Demo');
     n.meta = h('span', { class: 'mast-meta' });
+    n.pos = h('span', { class: 'nc-pos' });
     n.refWrap = h('div', { class: 's-ref' });
-    n.stage = h('p', { class: 's-stage' });
+    n.corner = h('p', { class: 'nc-corner' });
+    n.bref = h('p', { class: 'nc-bref' });
+    n.stage = h('p', { class: 's-stage sr-only' });
     n.banner = h('div', { class: 'banner', role: 'status', hidden: true, onclick: function () { study.banner = ''; updateRecite(currentCard()); } });
-    n.pips = h('div', { class: 's-pips' });
+    n.pips = h('div', { class: 's-pips off' });
     n.count = h('p', { class: 's-count', 'aria-live': 'polite' });
-    n.marks = h('div', { class: 'tm-row', role: 'img' });
+    n.marks = h('div', { class: 'tm-row', role: 'img' });   // session tally: kept for the all-done pad strip, never drawn on the card
     n.prompt = h('div', { class: 's-prompt' });
+    n.verdict = h('div', { class: 'nc-verdict', hidden: true });
+    n.notes = h('div', { class: 'nc-notes' });
+    n.listen = h('p', { class: 'nc-listen' }, h('i', { 'aria-hidden': 'true' }), h('span', null, 'Listening'), h('i', { 'aria-hidden': 'true' }));
     n.modelmsg = h('p', { id: 'modelmsg', class: 'modelmsg' });
     n.status = h('p', { id: 'interim', class: 's-status', 'aria-live': 'polite' });
     n.orbIco = h('span', { class: 'rorb-ico', 'aria-hidden': 'true' });
@@ -1210,13 +1282,20 @@
     n.typedHost = h('div', { class: 'typed-host' });
     n.restartBtn = h('button', { class: 'link', onclick: function () { var c = currentCard(); if (c) restartSequence(c); } }, 'Really struggling? Restart the 5-day sequence');
     n.restart = h('div', { class: 'actions row small s-restart' }, n.restartBtn);
+    n.help = h('p', { class: 'nc-help' }, 'Tap when you have said the whole verse');
+    n.next = h('button', { class: 'nc-link nc-next', onclick: nextCardPressed }, 'Next card');
+    n.more = h('button', { class: 'nc-link nc-more', 'aria-expanded': 'false', onclick: function () { var on = n.root.classList.toggle('more-open'); n.more.setAttribute('aria-expanded', on ? 'true' : 'false'); n.more.textContent = on ? 'Less' : 'More'; } }, 'More');
     n.foot = h('p', { class: 'foot' });
-    n.root = h('section', { class: 'session', id: 'recite' },
-      h('div', { class: 's-top' }, n.stop, n.meta),
-      n.refWrap, n.stage, n.banner, n.pips, n.count, n.marks, n.prompt, n.modelmsg, n.status,
-      h('div', { class: 'stage-orb' }, h('span', { class: 'halo', 'aria-hidden': 'true' }), n.orb),
-      n.actions, n.typedHost, n.restart, n.foot);
-    n.cardId = null; n.marksKey = ''; n.promptKey = ''; n.markCount = 0;
+    n.back = h('div', { class: 'nc-face nc-back' }, n.bref, n.prompt);
+    n.card = h('article', { class: 'nc-card' }, h('div', { class: 'nc-face nc-front' }, n.corner, n.refWrap), n.back);
+    n.root = h('section', { class: 'session nc-screen', id: 'recite' },
+      h('div', { class: 's-top' }, n.demo, n.stop),
+      h('div', { class: 'nc-count' }, n.meta, n.pos),
+      n.banner, stackOf(n.card), n.stage, n.pips,
+      n.listen, n.verdict, n.notes, n.count, n.status, n.modelmsg, n.marks, n.typedHost,
+      h('div', { class: 'nc-more-panel' }, n.actions, n.restart),
+      h('div', { class: 'nc-dock stage-orb' }, n.orb, n.help, n.next, n.more), n.foot);
+    n.cardId = null; n.marksKey = ''; n.promptKey = ''; n.notesKey = ''; n.markCount = 0;
     return n;
   }
 
@@ -1332,11 +1411,13 @@
     fillMarkRow(n.marks, study.marks, grew);
   }
 
-  function promptFor(card, r, failing) {
+  function promptFor(card, r, failing, passed) {
     if (failing) return { key: 'diff:' + r.stamp + ':' + r.overridden.join(','), build: function () { return renderDiff(r); } };
     if (study.hint >= 2 && study.mode !== 'listening') return { key: 'text:' + card.id, build: function () { return h('p', { class: 'verse' }, card.text); } };
     if (study.hint === 1 || study.correction) return { key: 'hint:' + card.id, build: function () { return h('p', { class: 'verse hint' }, G.firstLetterHint(card.text)); } };
-    return { key: 'prompt', build: function () { return h('p', { class: 'verse dim prompt' }, 'Recite from memory.'); } };
+    if (passed) return { key: 'pass:' + card.id, build: function () { return h('p', { class: 'verse' }, card.text); } };
+    // The verse stays hidden while you recite: the card shows its front only.
+    return { key: 'prompt', build: function () { return h('p', { class: 'verse dim prompt', 'aria-hidden': 'true' }); } };
   }
 
   function acceptedText(r) {
@@ -1359,64 +1440,87 @@
       var d0 = S.describe(card, t, cfg);
       n.cardId = card.id; n.inBlock = inBlock;
       setRefIn(n.refWrap, card.ref);
+      fillCorner(n.corner, S.syncBlock(card, t, cfg));
+      n.bref.textContent = card.ref;
+      n.back.classList.toggle('long', (card.text || '').length > 250);
       n.stage.textContent = study.endless ? 'Endless review. ' + d0.label : study.free ? 'Free practice, ' + d0.label : d0.label;
-      n.meta.textContent = isDemo() ? 'Demo' : study.endless ? 'Endless review' : study.free ? 'Free practice' : PATH_STAGES[pathRank(card, t, cfg)].label;
-      n.meta.className = isDemo() ? 'demo-flag' : 'mast-meta';
-      clear(n.pips);
-      if (inBlock) n.pips.appendChild(dayPips(card, cfg));
-      n.pips.classList.toggle('off', !inBlock);
-      n.foot.textContent = card.translation === 'ESV' ? 'ESV® Bible text © 2001 Crossway. Personal use only.' : card.translation === 'NIV' ? 'NIV® Bible text © Biblica. Personal use only.' : '';
+      n.foot.textContent = card.translation === 'ESV' ? 'ESV\u00ae Bible text \u00a9 2001 Crossway. Personal use only.' : card.translation === 'NIV' ? 'NIV\u00ae Bible text \u00a9 Biblica. Personal use only.' : '';
       n.restart.classList.toggle('off', !(card.phase === 'review' && !study.free && !study.endless));
+      n.root.classList.remove('more-open'); n.more.textContent = 'More'; n.more.setAttribute('aria-expanded', 'false');
     }
     if (!settling) {
-      // Count line: correction progress, today's reps, or the review rule. One line, fixed slot.
-      var d = S.describe(card, t, cfg), line, cls = 's-count';
-      if (study.correction) { line = 'Say it correctly ' + study.correction.needed + (study.correction.needed === 1 ? ' time: ' : ' times: ') + study.correction.done + ' / ' + study.correction.needed; cls += ' corr'; }
-      else if (inBlock) line = tallyLine(card, cfg);
-      else if (study.endless) line = 'Word for word. Due dates stay as they are.';
-      else if (study.free) line = 'Free practice. Word for word.';
-      else line = 'Word for word. ' + d.detail.replace(' · ', ', ');
-      n.count.className = cls; n.count.textContent = line;
+      var q = queueLine(card);
+      n.meta.textContent = q.label; n.pos.textContent = q.pos;
+      // Correction progress is the only extra line; everything else is on the card or in the line above it.
+      if (study.correction) { n.count.className = 's-count corr'; n.count.textContent = 'Say it correctly ' + study.correction.needed + (study.correction.needed === 1 ? ' time: ' : ' times: ') + study.correction.done + ' / ' + study.correction.needed; }
+      else { n.count.className = 's-count'; n.count.textContent = ''; }
     }
+    n.demo.hidden = !isDemo();
 
     if (study.banner) { n.banner.textContent = study.banner; n.banner.hidden = false; } else { n.banner.hidden = true; }
 
     updateMarks(n);
 
-    // Prompt slot: hidden-verse prompt, hint, or (briefly, on a miss) the word-diff. Never the verse while listening.
-    var pr = promptFor(card, r, (failing && !blockFail) || (settling && !!sum && sum.accepted > 0));
+    // Card back: the word-diff after a miss (or a pass that leaned on a sound-alike), the verse after a pass, or a hint you asked for.
+    // Never the verse while listening.
+    var showDiff = (failing && !blockFail) || (settling && !!sum && sum.accepted > 0);
+    var pr = promptFor(card, r, showDiff, settling && !failing && !blockFail && r.kind !== 'block');
     if (pr.key !== n.promptKey) { n.promptKey = pr.key; clear(n.prompt); n.prompt.appendChild(pr.build()); }
+    var showBack = pr.key !== 'prompt';
+    if (n.card.classList.contains('is-back') !== showBack) n.card.classList.toggle('is-back', showBack);
 
-    // Orb: one fixed-size control; only colour, icon and label change.
+    // Verdict under the card, only once the verse is finished.
     var flashing = study.flashUntil && Date.now() < study.flashUntil;
+    var vtxt = '', vright = '';
+    if (settling) {
+      if (blockFail) vtxt = 'Not counted.';
+      else if (failing) { vtxt = r.soundedLike ? 'A different verse.' : differsText(sum.errors); vright = 'Not tallied'; }
+      else vtxt = 'Word for word.';
+    } else if (flashing) vtxt = study.flashKind === 'bad' ? 'Not counted.' : 'Word for word.';
+    var vkey = vtxt + '|' + vright;
+    if (n.verdictKey !== vkey) {
+      n.verdictKey = vkey; clear(n.verdict);
+      if (vtxt) n.verdict.appendChild(h('b', null, vtxt));
+      if (vright) n.verdict.appendChild(h('span', null, vright));
+      n.verdict.hidden = !vtxt;
+    }
+
+    // Footnotes for a miss: one per marked word, then translation / wrong-verse notes.
+    var nkey = showDiff && r ? 'n:' + r.stamp + ':' + r.overridden.join(',') : '';
+    if (nkey !== n.notesKey) { n.notesKey = nkey; clear(n.notes); if (nkey) renderFootnotes(r, n.notes); }
+
+    // Primary button: one fixed control; only its style, icon and label change.
     var st, label, icn;
-    if (flashing) { st = study.flashKind === 'bad' ? 'bad' : 'ok'; label = st === 'ok' ? 'Correct' : 'Not counted'; icn = st === 'ok' ? 'check' : 'cross'; }
-    else if (settling) {
-      if (blockFail) { st = 'bad'; label = 'Not counted'; icn = 'cross'; }
-      else if (failing) { st = 'bad'; label = 'Not verbatim'; icn = 'cross'; }
-      else { st = 'ok'; label = 'Correct'; icn = 'check'; }
-    } else if (study.mode === 'listening' && study.checking) { st = 'live'; label = 'Checking…'; icn = 'mic'; }
-    else if (study.mode === 'listening') { st = 'live'; label = 'Listening. Tap when done'; icn = 'mic'; }
-    else if (study.paused) { st = 'paused'; label = 'Paused. Tap to continue'; icn = 'mic'; }
-    else { st = 'idle'; label = 'Tap to recite'; icn = 'mic'; }
-    n.orb.className = 'btn mic orb rorb is-' + st;
-    n.orb.disabled = settling || (!canListen() && !study.typed);
+    if (settling) {
+      if (blockFail) { st = 'bad'; label = 'Say it again'; icn = 'again'; }
+      else if (failing) { st = 'bad'; label = 'Say it again'; icn = 'again'; }
+      else { st = 'ok'; label = 'Next card'; icn = 'arrow'; }
+    } else if (study.mode === 'listening' && study.checking) { st = 'live'; label = 'Checking\u2026'; icn = 'stop'; }
+    else if (study.mode === 'listening') { st = 'live'; label = 'Finished'; icn = 'stop'; }
+    else if (study.paused) { st = 'paused'; label = 'Continue'; icn = 'mic'; }
+    else { st = 'idle'; label = 'Recite'; icn = 'mic'; }
+    if (flashing && !settling) st += ' is-flash-' + (study.flashKind === 'bad' ? 'bad' : 'ok');
+    n.orb.className = 'btn mic orb rorb is-' + st + (icn === 'arrow' ? ' ico-after' : '');
+    n.orb.disabled = !settling && !canListen() && !study.typed;
     n.orb.setAttribute('aria-label', label);
     if (n.orbIcn !== icn) { n.orbIcn = icn; n.orbIco.innerHTML = ICONS[icn]; }
     n.orbLabel.textContent = label;
+    var state = settling ? (failing ? 'miss' : 'pass') : study.mode === 'listening' ? 'listening' : study.paused ? 'paused' : 'idle';
+    n.root.setAttribute('data-state', state);
+    n.root.classList.toggle('show-next', settling && failing && !blockFail);
 
-    // Status line (fixed slot): live words, miss detail, or a message.
+    // Status line (fixed slot): a short reason or a message. Live words are never shown: no judging before the verse is finished.
     var sc = 's-status', stext = '';
-    if (study.mode === 'listening') { stext = study.interim || study.note || ''; if (!study.interim && study.note) sc += ' note'; }
+    if (study.mode === 'listening') { if (study.note) { stext = study.note; sc += ' note'; } }
     else if (blockFail) { stext = r.soundedLike ? 'That sounded like ' + r.soundedLike.ref + '.' : shortReason(r.loose && r.loose.reasons); sc += ' bad'; }
-    else if (failing) { stext = sum.errors + ' error' + (sum.errors > 1 ? 's' : '') + ': ' + sum.missed + ' missed, ' + sum.extra + ' extra, ' + sum.sub + ' swapped. Tap a flagged word if the mic misheard.'; sc += ' bad'; }
+    else if (failing) { stext = ''; }
     else if (settling && sum && sum.accepted > 0) { stext = acceptedText(r); sc += ' note'; }
     else if (study.note) { stext = study.note; sc += ' note'; }
     else if (study.msg) { stext = study.msg; sc += ' msg'; }
     n.status.className = sc; n.status.textContent = stext;
     n.modelmsg.textContent = study.modelMsg || '';
 
-    // Quiet actions
+    // Quiet actions (behind More)
     n.hint.textContent = study.hint === 0 ? 'Hint' : study.hint === 1 ? 'Show verse' : 'Verse shown';
     n.hint.disabled = settling;
     n.type.textContent = study.typed ? 'Hide typing' : 'Type it';
@@ -1427,43 +1531,63 @@
 
     var wantTyped = study.typed || !canListen();
     if (wantTyped && !n.typedHost.firstChild) {
-      var ta = h('textarea', { id: 'typed', rows: 3, placeholder: 'Type the verse from memory…', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Type the verse from memory' });
+      var ta = h('textarea', { id: 'typed', rows: 3, placeholder: 'Type the verse from memory\u2026', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Type the verse from memory' });
       n.typedHost.appendChild(h('div', { class: 'typed' }, ta, h('button', { class: 'btn primary', onclick: function () { var v = ta.value.trim(); if (v) { ta.value = ''; gradeAttempt(v, 'typed'); } } }, 'Grade')));
     } else if (!wantTyped && n.typedHost.firstChild) clear(n.typedHost);
   }
 
+  /** Word-diff on the card back: marked words are underlined with a footnote number; everything else reads as the verse. */
+  function footnoteOps(r) {
+    var k = 0;
+    return r.diff.ops.map(function (o) {
+      if (o.type === 'match' || o.type === 'accepted') return null;
+      if (r.overridden.indexOf(o.id) >= 0) return { op: o, n: 0 };
+      return { op: o, n: ++k };
+    });
+  }
+  function renderFootnotes(r, box) {
+    var fn = footnoteOps(r).filter(function (x) { return x && x.n; }), MAX = 4;
+    var q = function (w) { return '\u201c' + String(w).replace(/[^\p{L}\p{N}' -]/gu, '') + '.\u201d'; };
+    if (r.soundedLike) box.appendChild(h('p', { class: 'trnote wrongverse', role: 'status' }, 'That sounded like ', h('b', null, r.soundedLike.ref), '. It still counts as a miss for ' + ((currentCard() && currentCard().ref) || 'this card') + '.'));
+    fn.slice(0, MAX).forEach(function (x) {
+      var o = x.op, txt = o.type === 'missed' ? 'Left out.' : o.type === 'extra' ? 'You added ' + q(o.heard) : 'You said ' + q(o.heard);
+      if (fn.length === 1) txt += ' Tap the word if you said it right.';
+      box.appendChild(h('p', { class: 'fn' }, h('sup', null, String(x.n)), txt));
+    });
+    if (fn.length > MAX) box.appendChild(h('p', { class: 'fn more' }, 'And ' + (fn.length - MAX) + ' more marked on the card.'));
+    if (fn.length > 1) box.appendChild(h('p', { class: 'fn tap' }, 'Tap a marked word if you said it right.'));
+    var seen = {}, notes = (r.trNotes || []).filter(function (x) { var key = x.kind + '|' + x.word; return r.overridden.indexOf(x.id) < 0 && !seen[key] && (seen[key] = 1); });
+    var cardTr = currentCard() && currentCard().translation || 'the other translation';
+    notes.forEach(function (x) { box.appendChild(h('p', { class: 'trnote' }, noteText(x, cardTr))); });
+  }
+
   function renderDiff(r) {
     var reveal = !r.revealed; r.revealed = true;
-    var wrap = h('p', { class: 'diff' + (reveal ? ' reveal' : '') }), n = 0;
-    r.diff.ops.forEach(function (o) {
-      var ov = r.overridden.indexOf(o.id) >= 0, st = 'animation-delay:' + Math.min(n++, 34) * 38 + 'ms';
-      if (o.type === 'match') { wrap.appendChild(h('span', { class: 'w ok', style: st }, o.target)); wrap.appendChild(document.createTextNode(' ')); return; }
+    var wrap = h('p', { class: 'diff verse-diff' + (reveal ? ' reveal' : '') }), fns = footnoteOps(r);
+    r.diff.ops.forEach(function (o, i) {
+      var ov = r.overridden.indexOf(o.id) >= 0;
+      if (o.type === 'match') { wrap.appendChild(h('span', { class: 'w ok' }, o.target)); wrap.appendChild(document.createTextNode(' ')); return; }
       if (o.type === 'accepted') {
-        // Counted as correct, but never hidden: it shows what was heard so a wrong acceptance is easy to spot.
+        // Counted as correct, but never hidden: the label says what was heard so a wrong acceptance is easy to spot.
         var alabel = 'Heard "' + o.heard + '", counted as "' + String(o.target).replace(/[^\p{L}\p{N}' -]/gu, '') + '"' + (o.kind === 'compound' ? ' (same sounds, split differently)' : ' (sounds the same)');
-        var as = h('span', { class: 'w ok acc', style: st, title: alabel, 'aria-label': alabel });
+        var as = h('span', { class: 'w ok acc', title: alabel, 'aria-label': alabel });
         if (!o.part) as.appendChild(h('small', null, o.heard));
         else as.classList.add('part');
         as.appendChild(document.createTextNode(o.target));
         wrap.appendChild(as); wrap.appendChild(document.createTextNode(' ')); return;
       }
+      var num = fns[i] && fns[i].n;
       var cls = 'w bad ' + o.type + (ov ? ' ov' : '');
       var label = o.type === 'missed' ? 'Missed: ' + o.target : o.type === 'extra' ? 'Extra word: ' + o.heard : 'Said "' + o.heard + '" instead of "' + o.target + '"';
-      var span = h('button', { class: cls, style: st, title: label + (ov ? ' — marked as recognizer error' : ' — tap to mark as recognizer error'), 'aria-label': label,
+      var span = h('button', { class: cls, title: label + (ov ? ' \u2014 marked as recognizer error' : ' \u2014 tap to mark as recognizer error'), 'aria-label': label,
         'aria-pressed': ov ? 'true' : 'false', onclick: function () { toggleOverride(o.id); } });
-      if (o.type === 'sub') { span.appendChild(h('small', null, o.heard)); span.appendChild(document.createTextNode(o.target)); }
-      else if (o.type === 'missed') span.appendChild(document.createTextNode(o.target));
-      else span.appendChild(document.createTextNode(o.heard));
+      if (o.type === 'sub') { span.appendChild(h('small', null, o.heard)); span.appendChild(h('u', null, o.target)); }
+      else if (o.type === 'missed') span.appendChild(h('u', null, o.target));
+      else span.appendChild(h('small', null, o.heard));
+      if (num) span.appendChild(h('sup', null, String(num)));
       wrap.appendChild(span); wrap.appendChild(document.createTextNode(' '));
     });
-    var seen = {}, notes = (r.trNotes || []).filter(function (x) { var k = x.kind + '|' + x.word; return r.overridden.indexOf(x.id) < 0 && !seen[k] && (seen[k] = 1); });
-    if (!notes.length && !r.soundedLike) return wrap;
-    var box = h('div', { class: 'diffbox' });
-    if (r.soundedLike) box.appendChild(h('p', { class: 'trnote wrongverse', role: 'status' }, 'That sounded like ', h('b', null, r.soundedLike.ref), '. It still counts as a miss for ' + ((currentCard() && currentCard().ref) || 'this card') + '.'));
-    box.appendChild(wrap);
-    var cardTr = currentCard() && currentCard().translation || 'the other translation';
-    notes.forEach(function (x) { box.appendChild(h('p', { class: 'trnote' }, noteText(x, cardTr))); });
-    return box;
+    return wrap;
   }
 
   function noteText(x, cardTr) {
@@ -1478,7 +1602,7 @@
   function renderVerses() {
     clear(view);
     var t = today();
-    view.appendChild(h('h2', { class: 'page-title' }, 'Verses'));
+    view.appendChild(h('div', { class: 'nc-count page-head' }, h('h2', { class: 'nc-label page-title' }, 'Verses'), h('span', { class: 'nc-pos' }, String(cards.length))));
     var form = h('form', { class: 'form', onsubmit: function (e) {
       e.preventDefault();
       var ref = f.ref.value.trim(), text = G.cleanPastedText(f.text.value), tr = f.tr.value.trim();
@@ -1512,9 +1636,8 @@
             iconBtn('restart', 'Restart', { onclick: function () { if (confirm('Restart ' + c.ref + ' at day 1?')) { replaceCard(S.toBlock(c, today())); renderVerses(); } } }),
             iconBtn('delete', 'Delete', { danger: true, onclick: function () { if (confirm('Delete ' + c.ref + '? (Its log entries are kept.)')) { cards = cards.filter(function (x) { return x.id !== c.id; }); saveCards(); if (study.cardId === c.id) study.cardId = null; renderVerses(); } } }))),
         h('p', { class: 'vstage' }, d.label, h('span', { class: 'vmeta' },
-          (c.cardNumber ? ' · Card ' + c.cardNumber + '. ' : ' · ') +
-          (c.memorized ? 'Memorized ' + c.memorized + '. ' : '') +
-          d.detail.replace(' · ', ', '))),
+          (c.phase === 'block' ? ', ' + d.detail : c.due ? (due ? ', due today' : ', next ' + mdyIso(c.due)) : ''))),
+        h('p', { class: 'vcorner' }, (c.memorized || c.created) ? h('span', null, mdyIso(c.memorized || c.created)) : null, c.cardNumber ? h('span', null, String(c.cardNumber)) : null),
         h('p', { class: 'vtext' }, c.text)));
     });
     view.appendChild(list);
@@ -1558,48 +1681,50 @@
     rd.readAsText(file);
   }
 
+  // ---------- Pad: the 1991 tally sheet ----------
+  var padCap = 12;
+  /** Dated cells in the 1991 order: day 1, 3, 5 on the first line, day 2, 4 under them (same columns); then the next pair of lines. */
+  function padGrid(days, seed) {
+    var grid = h('div', { class: 'pad-grid' });
+    days.forEach(function (d, i) {
+      var band = Math.floor(i / 6), k = i % 6;
+      grid.appendChild(h('span', { class: 'tally-day pad-cell', style: 'grid-row:' + (band * 2 + (k % 2) + 1) + ';grid-column:' + (Math.floor(k / 2) + 1), 'aria-label': d.date + ', ' + d.pass + ' correct' },
+        h('span', { class: 'tally-date' }, d.date), padTally(d.pass, seed + i)));
+    });
+    return grid;
+  }
   function renderLog() {
     clear(view);
     var t = today(), cfg = schedCfg();
-    var n = log.length, passes = log.filter(function (e) { return e.grade === 'pass'; }).length, info = streakInfo();
-    view.appendChild(mast('Progress', streakText(info.run)));
-    view.appendChild(h('section', { class: 'panel rhythm' },
-      weekRow(info),
-      h('dl', { class: 'figures' },
-        h('div', null, h('dt', null, 'Attempts'), h('dd', null, String(n))),
-        h('div', null, h('dt', null, 'Passed'), h('dd', null, n ? pct(passes / n) : '—')))));
+    var groups = groupHistory(log), sheet = h('div', { class: 'pad-sheet tally-log' });
+    if (groups.length > padCap) view.appendChild(h('button', { class: 'nc-link pad-more', onclick: function () { padCap += 12; renderLog(); } }, 'Earlier verses'));
+    // The newest verses, written down the page in the order they were started (like the sheet: newest at the bottom).
+    groups.slice(0, padCap).reverse().forEach(function (v, gi) {
+      var days = v.days.filter(function (d) { return d.pass > 0; }).slice(-6);
+      var entry = h('article', { class: 'tally-entry pad-entry' },
+        h('p', { class: 'pad-vs' }, h('b', { class: 'tally-ref' }, v.ref), v.text ? ' ' + v.text : ''));
+      if (days.length) entry.appendChild(padGrid(days, gi * 7 + 1));
+      sheet.appendChild(entry);
+    });
+    if (!groups.length) sheet.appendChild(h('p', { class: 'pad-empty' }, 'Nothing on the pad yet. Recite a card and its passes are tallied here.'));
+    view.appendChild(sheet);
+    view.appendChild(h('p', { class: 'pad-foot' }, 'Passes are tallied in groups of five. Misses are never marked.'));
+
+
+    // Card box: backup and the plain record, kept off the main screens.
     var counts = { remember: 0, daily: 0, longterm: 0 };
     cards.forEach(function (c0) { counts[pathId(S.syncBlock(c0, t, cfg), t, cfg)]++; });
-    var ladder = h('ol', { class: 'ladder' });
-    PATH_STAGES.forEach(function (st) {
-      ladder.appendChild(h('li', { class: counts[st.id] ? 'on' : '' },
-        h('span', { class: 'rung', 'aria-hidden': 'true' }, String(counts[st.id])),
-        h('span', { class: 'rname' }, st.label),
-        h('span', { class: 'sr' }, ': ' + counts[st.id] + (counts[st.id] === 1 ? ' verse' : ' verses'))));
-    });
-    view.appendChild(h('section', { class: 'panel' }, h('h3', null, 'Where your verses are'), ladder));
-
-    var mode = h('select', { 'aria-label': 'Import mode' }, h('option', { value: 'replace' }, 'Import: replace everything'), h('option', { value: 'merge' }, 'Import: merge into current'));
-    var file = h('input', { type: 'file', accept: 'application/json,.json', 'aria-label': 'Choose a backup file to import', onchange: function () { if (file.files[0]) importBackup(file.files[0], mode.value); } });
-    view.appendChild(h('section', { class: 'panel' }, h('h3', null, 'Backup'),
-      h('div', { class: 'actions row' },
-        h('button', { class: 'btn', onclick: function () { download('scripture-memory-backup-' + today() + '.json', 'application/json', JSON.stringify(backupObject(), null, 2)); } }, 'Export JSON (backup)'),
-        h('button', { class: 'btn', onclick: function () { download('scripture-memory-log-' + today() + '.csv', 'text/csv', logToCsv()); } }, 'Export CSV (log)')),
-      h('div', { class: 'actions row' }, mode, file)));
-    var groups = groupHistory(log);
-    view.appendChild(h('div', { class: 'hist-head' }, h('h3', null, 'History'),
-      log.length ? h('button', { class: 'btn danger', onclick: function () { if (confirm('Delete the entire results log?')) { log = []; saveLog(); renderLog(); } } }, 'Clear log') : null));
-    if (!groups.length) view.appendChild(h('p', { class: 'dim' }, 'No attempts yet. Recite a verse from Today and it will show up here.'));
-    var hist = h('div', { class: 'tally-log' });
-    groups.forEach(function (v) {
-      var days = h('div', { class: 'tally-days' });
-      v.days.forEach(function (day) { days.appendChild(tallyDayRow(day.date, day.pass, day.fail, false)); });
-      hist.appendChild(h('article', { class: 'tally-entry' },
-        h('h2', { class: 'tally-ref' }, v.ref),
-        v.text ? h('p', { class: 'tally-text' }, v.text) : null,
-        days));
-    });
-    if (groups.length) view.appendChild(hist);
+    var mode = h('select', { 'aria-label': 'Import mode' }, h('option', { value: 'replace' }, 'Replace everything'), h('option', { value: 'merge' }, 'Merge into current'));
+    var file = h('input', { type: 'file', class: 'sr-only', accept: 'application/json,.json', 'aria-label': 'Choose a backup file to import', onchange: function () { if (file.files[0]) importBackup(file.files[0], mode.value); } });
+    view.appendChild(h('section', { class: 'cardbox' },
+      h('h3', { class: 'sc' }, 'Card box'),
+      h('p', { class: 'cb-counts' }, cards.length + (cards.length === 1 ? ' card' : ' cards') + ': ' + counts.remember + ' new, ' + counts.daily + ' daily, ' + counts.longterm + ' long term. ' + log.length + ' recitations on record.'),
+      h('div', { class: 'cb-links' },
+        h('button', { class: 'nc-link', onclick: function () { download('scripture-memory-backup-' + today() + '.json', 'application/json', JSON.stringify(backupObject(), null, 2)); } }, 'Export backup'),
+        h('button', { class: 'nc-link', onclick: function () { download('scripture-memory-log-' + today() + '.csv', 'text/csv', logToCsv()); } }, 'Export CSV'),
+        h('button', { class: 'nc-link', onclick: function () { file.click(); } }, 'Import backup'),
+        log.length ? h('button', { class: 'nc-link danger', onclick: function () { if (confirm('Delete the entire results log?')) { log = []; saveLog(); renderLog(); } } }, 'Clear log') : null),
+      h('label', { class: 'cb-mode' }, h('span', null, 'Import'), mode), file));
   }
 
   function fmtBytes(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
@@ -1776,11 +1901,32 @@
     start();
   }
 
+  var advOpen = false;
   function renderSettings() {
     clear(view);
-    view.appendChild(h('h2', { class: 'page-title' }, 'Settings'));
-    var cur = view;
-    function group(title) { cur = h('section', { class: 'group' }, h('h3', null, title)); view.appendChild(cur); }
+    function onOff(on, set, label) {
+      return h('div', { class: 'oo', role: 'group', 'aria-label': label },
+        h('button', { class: on ? 'on' : '', 'aria-pressed': on ? 'true' : 'false', onclick: function () { set(true); } }, 'On'),
+        h('button', { class: on ? '' : 'on', 'aria-pressed': on ? 'false' : 'true', onclick: function () { set(false); } }, 'Off'));
+    }
+    function setCloseCheck(on) {
+      settings.closeCheck = on; saveSettings();
+      checkState.failed = false; checkState.fails = 0; checkState.err = '';
+      if (on) { checkState.crashes = 0; checkState.phase = checkReady() ? 'ready' : 'idle'; try { localStorage.setItem(CHECK_CRASH_KEY, '0'); } catch (e) {} }
+      renderSettings();
+    }
+    view.appendChild(h('section', { class: 'scard' },
+      h('h2', { class: 'sc bref page-title' }, 'Settings'),
+      h('div', { class: 'nrow' }, h('div', null, h('b', null, 'Double-check near misses'), h('p', null, 'A second, on-device listen before a close miss is marked. Downloads once.')),
+        onOff(settings.closeCheck !== false, setCloseCheck, 'Double-check near misses')),
+      h('div', { class: 'nrow' }, h('div', null, h('b', null, 'Sound'), h('p', null, 'A soft tone for a pass, a lower one for a miss.')),
+        onOff(!!settings.sound, function (on) { settings.sound = on; saveSettings(); renderSettings(); }, 'Sound')),
+      h('p', { class: 'sfoot' }, 'Everything else is automatic.')));
+    var adv = h('details', { class: 'advanced', id: 'advanced', open: advOpen ? true : null, ontoggle: function () { advOpen = adv.open; } }, h('summary', null, 'Advanced'));
+    view.appendChild(adv);
+    view.appendChild(h('p', { class: 'sver' }, 'Scripture Memory ' + APP_VERSION));
+    var cur = adv;
+    function group(title) { cur = h('section', { class: 'group' }, h('h3', null, title)); adv.appendChild(cur); }
     function row(label, input, note) { return h('label', { class: 'srow' }, h('span', null, label), input, note ? h('small', null, note) : null); }
     function num(key, min, max, step) {
       return h('input', { type: 'number', min: min, max: max, step: step, value: settings[key], onchange: function (e) { var v = parseFloat(e.target.value); if (!isNaN(v)) { settings[key] = v; saveSettings(); } } });

@@ -43,7 +43,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
     };` });
   await send('Page.navigate', { url: URL_ }); await sleep(1500);
 
-  ok(await ev('!!document.querySelector("#cloud-email") && /Email me a link/.test(document.body.innerText) && !!document.querySelector("#cloud-paste")'), 'gate: email field, Email me a link, and paste-link field');
+  ok(await ev('!!document.querySelector("#cloud-email") && /Email me a link/i.test(document.body.innerText) && !!document.querySelector("#cloud-paste")'), 'gate: email field, Email me a link, and paste-link field');
   ok(await ev('document.getElementById("tabs").hidden === true && document.body.classList.contains("gated")'), 'gate: tab bar is hidden');
   ok(await ev('window.__sm.state().gated === true && window.__sm.state().cards.length === 0'), 'gate: no session means no cards and no Today');
   ok(await ev('!document.querySelector(".path") && !document.querySelector(".hero")'), 'gate: practice / Today UI is not reachable');
@@ -61,7 +61,8 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(await ev('!!window.__sm.state().cards.find(c=>c.ref==="Philippians 2:3" && c.id==="lib-philippians-2-3" && c.memorized==="2014-01-16")'), 'Chris\'s Philippians 2:3 is in the library as a memorized card');
   const dueToday = await ev('window.__sm.state().cards.filter(c=>Scheduler.isDue(c, Scheduler.today(window.__sm.state().settings.dayOffset||0))).length');
   ok(dueToday <= 8, 'not flooded: only a few long-term reviews due today (' + dueToday + ')');
-  ok(await ev('/New Verses/.test(document.body.innerText) && /Daily/.test(document.body.innerText) && /Long Term/.test(document.body.innerText) && !!document.querySelector(".path")'), 'today: vertical path bar shows New Verses, Daily, Long Term');
+  // sm-v26-notecard: the stage path bar is gone; the card and one small-caps line ("Review  1 of 4") carry the queue.
+  ok(await ev('!document.querySelector(".path") && !!document.querySelector(".hero .nc-card .ref") && /\\d+ of \\d+/.test(document.querySelector(".hero .nc-pos").textContent)'), 'today (notecard): one card with a "1 of N" line, no stage path bar');
   // Insert a throwaway block-phase card so the 25-rep real-mode flow can still be tested.
   await ev(`(()=>{
     const t = Scheduler.today();
@@ -78,17 +79,19 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(await ev('!!document.querySelector(".hero .begin")') && !(await ev('document.body.classList.contains("in-session")')), 'today: hero card with Begin, tab bar visible');
   ok(/E2E 1:1/.test(await ev('document.querySelector(".ref").textContent')), 'block test card is first on Today');
   await ev('window.__sm.state().settings.autoListen=false');   // the classic tests below drive the mic by hand
+  ok(await ev("window.__sm.state().settings.silenceMs") === 4000, "notecard: default silence before grading is 4 s (no verdict on a mid-verse breath)");
+  await ev("(()=>{const s=window.__sm.state().settings; s.silenceMs=1500; Store.saveSettings(s);})()");   // keep the scripted recitations below quick; the fake recogniser never pauses mid-verse
   await ev('document.querySelector(".hero .begin").click()');
   ok(await ev('document.body.classList.contains("in-session")') && !!(await ev('document.querySelector(".btn.mic.orb")')), 'Begin opens the full-screen session with the orb button');
   ok(!(await ev('document.querySelector(".verse") && !document.querySelector(".verse").classList.contains("prompt") && !document.querySelector(".verse").classList.contains("hint")')), 'day-1 block hides the verse text while reciting');
-  ok(/Recite from memory/.test(await ev('document.body.innerText')), 'hidden-verse prompt is shown');
+  ok(await ev('!!document.querySelector(".verse.prompt") && !document.querySelector("#recite .nc-card").classList.contains("is-back")'), 'verse is hidden: the card shows its front only');
   await ev('[...document.querySelectorAll("button")].find(b=>/Hint/.test(b.textContent)).click()');
   ok(await ev('document.querySelector(".verse.hint") && document.querySelector(".verse.hint").textContent.startsWith("D n f")'), 'hint reveals first letters only');
   await ev('[...document.querySelectorAll("button")].find(b=>/Show verse/.test(b.textContent)).click()');
   ok(/selfish ambition/.test(await ev('document.querySelector(".verse") && document.querySelector(".verse").textContent')), 'second hint reveals the full verse');
   // hide it again for the recitation tests
   await ev('window.__sm.state().study.hint=0; window.__sm.setTab("study")');
-  ok(/Recite from memory/.test(await ev('document.body.innerText')), 'verse hidden again after clearing the hint');
+  ok(await ev('!!document.querySelector(".verse.prompt") && !document.querySelector("#recite .nc-card").classList.contains("is-back")'), 'verse hidden again after clearing the hint (card front)');
 
 
   // ---- real mic button path through speech.js (fake Web Speech API, 1.5 s silence timer)
@@ -119,10 +122,10 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(await ev('window.__sm.state().study.mode') === 'listening', 'block: pass skips the result panel and restarts listening');
   ok(!(await ev('!!document.querySelector(".result")')), 'block: no result panel after a pass');
   ok(!(/Match |Counted/.test(await ev('document.body.innerText'))), 'block: no percent-match or Counted copy after a pass');
-  ok(await ev('document.querySelectorAll(".tm-row .tm-new").length') >= 1, 'block: the tally row shows a green new-verse mark');
+  ok(await ev('document.querySelectorAll(".tm-row .tm-new").length') >= 1, 'block: the session tally records a new-verse mark (kept for the pad strip, not drawn on the card)');
   const newInk = await ev('getComputedStyle(document.querySelector(".tm-new")).color');
   const accentInk = await ev('(()=>{const e=document.createElement("i");e.style.color="var(--color-accent)";document.body.appendChild(e);const c=getComputedStyle(e).color;e.remove();return c})()');
-  ok(newInk === accentInk, 'tally: new-verse marks use the Garden accent green (' + newInk + ')');
+  ok(newInk === await ev('getComputedStyle(document.querySelector("#recite .tm-row")).color') && accentInk !== 'rgb(0, 128, 0)', 'tally (notecard): marks are ink, no accent colour (' + newInk + ')');
   ok(await ev('!!document.querySelector(".tm-group .tm-stroke")'), 'tally: marks are pencil strokes, not bars');
   for (let i = 0; i < 24; i++) { await ev(`window.__sm.gradeAttempt(${JSON.stringify(V[3])})`); }
   ok(await ev('window.__sm.state().cards[0].blockReps') === 25, 'block: 25 reps reached on day 1');
@@ -139,7 +142,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(realReps === 25, 'pre-demo: real e2e block card still at 25 reps');
 
   await ev('window.__sm.setTab("settings")');
-  ok(/Demo mode/.test(await ev('document.body.innerText')), 'settings: demo section present');
+  ok(await ev('[...document.querySelectorAll("#advanced .group h3")].some(h=>h.textContent==="Demo mode")'), 'settings: demo section present (under Advanced)');
   await ev('window.confirm=()=>true; window.__sm.setDemoMode(true, true)');
   await sleep(200);
   const stages = await ev(`(()=>{const sm=window.__sm;const t=sm.state();return t.cards.map(c=>{const d=Scheduler.describe(c, Scheduler.today(t.settings.demoDayOffset||0), Object.assign({},Scheduler.CFG,{blockTargets:Scheduler.DEMO_BLOCK_TARGETS}));return c.ref.replace("Philippians ","")+":"+d.stage;}).join(",")})()`);
@@ -173,7 +176,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   const words = target.split(' '); words[2] = 'banana';
   await ev(`window.__sm.gradeAttempt(${JSON.stringify(words.join(' '))})`);
   ok(await ev('!!document.querySelector(".w.bad")'), 'review: flagged word rendered in colour');
-  ok(/Not verbatim/.test(await ev('document.body.innerText')), 'review: strict fail shown');
+  ok(/words? differs?\.|A different verse\./.test(await ev('document.querySelector(".nc-verdict").textContent')) && /Not tallied/.test(await ev('document.querySelector(".nc-verdict").textContent')), 'review: strict fail shown under the card ("... differ." / Not tallied)');
   // tap-to-override the flagged word
   await ev('document.querySelector("button.w.bad").click()');
   ok(await ev('document.body.getAttribute("data-mood")') === 'pass' && await ev('!!document.querySelector(".stage-orb, .orb")') && !(await ev('!!document.querySelector(".legend, .heard")')), 'review: override of all flagged words => pass orb only, no heard quote or legend');
@@ -206,7 +209,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   for (const t of ['verses', 'log', 'settings']) { await ev(`window.__sm.setTab(${JSON.stringify(t)})`); ok(await ev('document.getElementById("view").children.length') > 2, 'tab renders: ' + t); }
   await ev('window.__sm.setTab("log")');
   ok(await ev('!!document.querySelector(".tally-log")') && await ev('document.querySelectorAll(".tally-entry").length') > 0, 'log: history is grouped into tally entries');
-  ok(/History/.test(await ev('document.body.innerText')) && await ev('!![...document.querySelectorAll("button")].find(b=>/Clear log/.test(b.textContent))'), 'log: Clear log is still available');
+  ok(/Card box/.test(await ev('document.getElementById("view").textContent')) && await ev('!![...document.querySelectorAll("button")].find(b=>/Clear log/.test(b.textContent))'), 'log: Clear log is still available (Card box under the pad)');
   ok(await ev('!!document.querySelector(".tally-five, .tally-one, .tally-miss")'), 'log: dated tally marks render from the demo history');
   await ev('window.__sm.setTab("verses")');
   const icons = await ev(`(()=>{ const row=document.querySelector(".vrow"); const btns=[...row.querySelectorAll(".icon-btn")].map(b=>({label:b.getAttribute("aria-label"), title:b.title, danger:b.classList.contains("danger"), w:Math.round(b.getBoundingClientRect().width), h:Math.round(b.getBoundingClientRect().height), hasSvg:!!b.querySelector("svg")})); const vact=row.querySelector(".vact").getBoundingClientRect(); const vref=row.querySelector(".vref").getBoundingClientRect(); return {n:btns.length, btns, rightOfRef: vact.left >= vref.right - 8, labels: btns.map(b=>b.label)}; })()`);
@@ -281,7 +284,8 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(await ev('document.querySelectorAll(".tm-row .tm-review").length') === 1 && await ev('document.querySelectorAll(".tm-row .tm-new").length') === 0, 'autopilot: the pass added one review mark');
   const revInk = await ev('getComputedStyle(document.querySelector(".tm-review")).color');
   const warnInk = await ev('(()=>{const e=document.createElement("i");e.style.color="var(--color-warn)";document.body.appendChild(e);const c=getComputedStyle(e).color;e.remove();return c})()');
-  ok(revInk === warnInk && revInk !== newInk, 'tally: review marks use the Garden ochre, not the new-verse green (' + revInk + ')');
+  // sm-v26-notecard: all ink, no accent. Tallies are never drawn on the card screen; where they show (the pad strip) they are ink.
+  ok(await ev('getComputedStyle(document.querySelector("#recite .tm-row")).display') === 'none', 'tally (notecard): no tally marks on the card screen (' + revInk + ', ' + warnInk + ', ' + newInk + ')');
   await sleep(400);
   ok(await ev('window.__sm.state().study.mode') === 'listening', 'autopilot: the mic is already listening for the next verse');
   // a miss on B: inline diff, outlined mark, tone only, then the correction rule runs hands-free
@@ -461,7 +465,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
     const r0 = real[0];
     const need = ['id', 'ts', 'cardId', 'ref', 'translation', 'kind', 'stage', 'engine', 'refText', 'transcript', 'interim', 'score', 'thresholds', 'decision', 'overrides', 'hint', 'typed', 'durations', 'appVersion', 'userAgent', 'clip', 'session'];
     ok(need.every(k => k in r0), 'debug log: a record has every field (' + need.filter(k => !(k in r0)).join(',') + ' missing)');
-    ok(r0.appVersion === 'sm-v26' && /HeadlessChrome|Chrome/.test(r0.userAgent), 'debug log: app version and user agent are recorded');
+    ok(r0.appVersion === 'sm-v26-notecard' && /HeadlessChrome|Chrome/.test(r0.userAgent), 'debug log: app version and user agent are recorded');
     ok(r0.decision.pass === true && r0.thresholds.mode === 'strict' && r0.score.errors === 0 && r0.final && r0.final.pass === true && r0.committed === true, 'debug log: strict decision, thresholds, score and committed outcome recorded');
     ok(r0.interim.length >= 1 && r0.durations.listenMs > 0 && r0.durations.firstResultMs > 0 && r0.durations.timeToResultMs > 0, 'debug log: interim transcripts and listen / result timings recorded');
     ok(r0.clip.stored === true && r0.clip.bytes > 500 && /webm|mp4|ogg/.test(r0.clip.mime) && r0.clip.status === 'recorded', 'debug log: the fake mic clip is linked to the record (' + r0.clip.bytes + ' bytes, ' + r0.clip.mime + ')');
@@ -879,8 +883,8 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
     await ev(`(()=>{ const d=window.__sm.debug; d.clipState.suspects=0; window.__sm.state().settings.strictAsr='whisper'; })()`);
   }
 
-  ok(await ev('document.fonts.ready.then(()=>document.fonts.check("16px Newsreader") && document.fonts.check("16px Vollkorn") && document.fonts.check("16px Hanken Grotesk"))'), 'self-hosted Newsreader, Vollkorn and Hanken Grotesk are loaded');
-  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v26"))'), 'service worker cache is sm-v26 (includes fonts)');
+  ok(await ev('document.fonts.load("16px Cardo").then(()=>document.fonts.load("italic 16px Cardo")).then(()=>document.fonts.load("500 13px \\"Libre Franklin\\"")).then(()=>[...document.fonts].filter(f=>f.status==="loaded").map(f=>f.family.replace(/"/g,"")).join(","))').then(x=>/Cardo/.test(x) && /Libre Franklin/.test(x)), 'self-hosted Cardo and Libre Franklin are loaded');
+  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v26-notecard"))'), 'service worker cache is sm-v26-notecard (includes fonts)');
   ok(errors.length === 0, 'no JS errors/console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(fails ? `\n${fails} FAILED` : '\nAll e2e checks passed');
   ws.close(); ch.kill(); await sleep(300); try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}

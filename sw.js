@@ -1,7 +1,7 @@
 /* Service worker: precache the app shell; runtime-cache CDN (transformers.js / Whisper model files). */
-const VERSION = 'sm-v26';
+const VERSION = 'sm-v26-notecard';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'grading.js', 'scheduler.js', 'seeds.js', 'library-verses.js', 'translation-notes.js', 'extra-verses.js', 'store.js', 'debuglog.js', 'speech.js', 'syncmerge.js', 'cloud.js', 'vendor/supabase-js-2.120.0.umd.js',
-  'manifest.json', 'fonts/newsreader-roman.woff2', 'fonts/newsreader-italic.woff2', 'fonts/Vollkorn.ttf', 'fonts/HankenGrotesk.ttf', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
+  'manifest.json', 'fonts/cardo-400.woff2', 'fonts/cardo-italic-400.woff2', 'fonts/cardo-700.woff2', 'fonts/libre-franklin.woff2', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

@@ -85,12 +85,12 @@
 
   var DEFAULTS = {
     simMin: 0.6, lenMin: 0.75, lenMax: 1.25,       // block-phase loose grading
-    silenceMs: 1500, lang: 'en-US',
+    silenceMs: 4000, lang: 'en-US',                // sm-v26-notecard: ~4 s of silence (or Finished) ends a recitation; no grading on a mid-verse pause
     engine: 'webspeech',                           // 'webspeech' | 'whisper'
     whisperModel: 'Xenova/whisper-tiny.en',
     strictAsr: 'either',                           // Review/Endless grading: 'either' (default since sm-v25) | 'whisper' | 'webspeech'
     strictAsrChosen: false,                        // true once the user picks a policy in Settings (then migrations leave it alone)
-    settingsVer: 25,
+    settingsVer: 26,
     strictModel: 'Xenova/whisper-base.en',         // model used to re-read the attempt clip
     correctRepeats: 3, blockMode: 'stay',          // 'stay' on a card until its day is done | 'cycle'
     autoAdvanceMs: 1800, autoListen: true,
@@ -111,6 +111,12 @@
     if (!(s.settingsVer >= 25)) {
       if (s.strictAsr === 'whisper' && !s.strictAsrChosen) { s.strictAsr = 'either'; changed = true; }
       s.settingsVer = 25; changed = true;
+    }
+    if (!(s.settingsVer >= 26)) {
+      // sm-v26-notecard: the old 1.5 s default ended recitations on a breath mid-verse and graded half a verse.
+      // Only the untouched old default moves; a value the user chose in Settings is kept.
+      if (s.silenceMs == null || s.silenceMs === 1500) s.silenceMs = 4000;
+      s.settingsVer = 26; changed = true;
     }
     return { settings: s, changed: changed };
   }

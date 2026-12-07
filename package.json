@@ -4,7 +4,7 @@
   "private": true,
   "description": "Recite-aloud Scripture memorization PWA (prototype). No build step.",
   "scripts": {
-    "test": "node --test tests/grading.test.js tests/scheduler.test.js tests/debuglog.test.js tests/syncmerge.test.js tests/realtranscripts.test.js tests/store.test.js tests/sm25.test.js tests/sm26.test.js tests/notecard.test.js",
+    "test": "node --test tests/grading.test.js tests/scheduler.test.js tests/debuglog.test.js tests/syncmerge.test.js tests/realtranscripts.test.js tests/store.test.js tests/sm25.test.js tests/sm26.test.js tests/notecard.test.js tests/sessionrec.test.js",
     "serve": "python3 -m http.server 8765",
     "e2e": "node tests/e2e-headless.js",
     "standalone": "node make-standalone.js",

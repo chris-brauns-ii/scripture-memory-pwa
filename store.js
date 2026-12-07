@@ -99,7 +99,8 @@
     saveClips: true,                               // debug log: keep a short audio clip of each spoken attempt
     closeCheck: true,                              // sm-v26: close misses (1-5 words off) are re-read by a larger Whisper that decides
     closeCheckModel: 'Xenova/whisper-small.en',
-    closeCheckPrompt: 'off'                        // 'off' | 'guarded' (verse text as Whisper prompt, only with corroboration)
+    closeCheckPrompt: 'off',                       // 'off' | 'guarded' (verse text as Whisper prompt, only with corroboration)
+    recordSessions: false                          // sm-v26.1: test-only rrweb recording of each Endless session (off by default)
   };
 
   /**

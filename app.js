@@ -53,7 +53,7 @@
   // ---------- debug log (on-device, IndexedDB) ----------
   // One record per recite attempt, written at the same moments the existing results log is. Recording never touches grading,
   // scheduling or the UI: every write is asynchronous, queued and failure-tolerant.
-  var APP_VERSION = 'sm-v26-notecard';
+  var APP_VERSION = 'sm-v26.2';
   var SESSION_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   var VOICE_RMS = 0.02;
   var clipState = { off: false, reason: '', suspects: 0 };   // off: a recorder failure turned clip capture off for this session
@@ -91,6 +91,31 @@
     return (keepClip() || hybridOn()) && (settings.engine === 'whisper' || !clipState.off);
   }
   /** Loud audio but nothing recognised. Only a run of these (no recognised attempt between) pauses clips: one is usually a recogniser stall. */
+  // ---------- sm-v26.1 session recording (rrweb; test-only, setting off by default) ----------
+  // One continuous recording per Endless session. begin/endStudySession sit next to startEndless/stopEndless. rrweb is only fetched when the
+  // setting is on and a session starts, never on the Verses tab, never opens a mic: attempts are linked to their audio clips by id.
+  var lastMarkedCard = null;
+  function recOn() { return !!(settings.recordSessions && window.SessionRec); }
+  function beginStudySession(kind) {
+    lastMarkedCard = null;
+    if (!recOn() || tab !== 'study') return;
+    SessionRec.begin({ kind: kind || 'endless', tab: tab, allowed: function () { return tab === 'study' && study.endless; },
+      meta: { appVersion: APP_VERSION, userAgent: navigator.userAgent, engine: settings.engine, strictAsr: settings.strictAsr, demo: isDemo(), startDay: today() } });
+    markVerse();
+  }
+  function endStudySession(reason) {
+    lastMarkedCard = null;
+    if (window.SessionRec && SessionRec.active()) SessionRec.end(reason || 'stopped');
+  }
+  function recMark(tag, data) { if (window.SessionRec && SessionRec.active()) SessionRec.mark(tag, data); }
+  /** One 'verse' marker each time the Endless session moves to a different card. */
+  function markVerse() {
+    if (!window.SessionRec || !SessionRec.active() || !study.endless || !study.cardId || study.cardId === lastMarkedCard) return;
+    var c = cardById(study.cardId); if (!c) return;
+    lastMarkedCard = study.cardId;
+    recMark('verse', { cardId: c.id, ref: c.ref, translation: c.translation, phase: c.phase, index: (study.endlessSeen ? study.endlessSeen.length : 0) });
+  }
+
   function noteClipSuspect(why) {
     if (settings.engine === 'whisper' || clipState.off) return;
     clipState.suspects++;
@@ -135,6 +160,7 @@
     lastDebugId = rec.id; lastDebugAt = Date.now();
     if (m.asr) rec.asr = m.asr;
     DebugLog.add(rec, typed || !keepClip() ? null : (m.clip ? Promise.resolve(m.clip).then(stripAudio) : m.clip));
+    recMark('attempt', { attemptId: rec.id, cardId: rec.cardId, ref: rec.ref, kind: rec.kind, typed: !!typed, transcript: rec.transcript });
     return rec.id;
   }
 
@@ -763,6 +789,7 @@
   /** Results log entry (history, CSV) + the matching debug record (same id) gets its committed outcome. */
   function logAttempt(e, debugPatch) {
     log.push(e); saveLog();
+    if (e.id) recMark('outcome', { attemptId: e.id, ref: e.ref, grade: e.grade, errors: e.errors });
     if (e.id) DebugLog.update(e.id, function (rec) {
       rec.committed = true; rec.outcome = e.grade; rec.detail = e.detail; rec.errors = e.errors;
       if (debugPatch) Object.keys(debugPatch).forEach(function (k) { rec[k] = debugPatch[k]; });
@@ -1095,9 +1122,11 @@
     setTab();
     window.scrollTo(0, 0);
     if (resuming) note('Resuming at ' + next.ref, 2800);
+    beginStudySession('endless');
     if (settings.autoListen && canListen()) startListening();
   }
   function stopEndless() {
+    endStudySession('stopped');
     if (study.sess) { study.sess.cancel(); study.sess = null; }
     var cur = study.cardId, hadResult = !!study.result;
     bookmarkEndless(cur, hadResult);
@@ -1164,6 +1193,7 @@
 
   function renderStudy() {
     if (tab !== 'study') return;
+    if (window.SessionRec && SessionRec.active() && !study.endless) endStudySession('ended'); else markVerse();
     var card = currentCard();
     if (isSession() && !card) study.inSession = false;
     if (isSession() && card) {
@@ -1752,6 +1782,36 @@
       thresholds: { simMin: settings.simMin, lenMin: settings.lenMin, lenMax: settings.lenMax, silenceMs: settings.silenceMs, correctRepeats: settings.correctRepeats },
       retention: DebugLog.LIMITS };
   }
+  function refreshRecStats(el) {
+    if (!window.SessionRec) { el.textContent = 'Session recording is not available here.'; return; }
+    SessionRec.stats().then(function (st) {
+      if (!st.supported) { el.textContent = 'This browser cannot keep session recordings (no IndexedDB).'; return; }
+      el.textContent = st.recordings + ' session recording' + (st.recordings === 1 ? '' : 's') + ' · ' + fmtBytes(st.bytes) + ' used' + (st.active ? ' · recording now' : '') + (st.lastError ? ' · last error: ' + st.lastError : '');
+    });
+  }
+  /** Same flow as exportDebug: one zip (README, sessions-index.json, sessions/<time>_<id>.json), share sheet or a download. */
+  function exportRecordings(msgEl, readyEl) {
+    msgEl.textContent = 'Building the export…'; readyEl.textContent = '';
+    return SessionRec.flush().then(function () { return SessionRec.exportData(null, { appVersion: APP_VERSION, userAgent: navigator.userAgent, retention: SessionRec.LIMITS }); }).then(function (x) {
+      if (!x.count) { msgEl.textContent = 'No session recordings yet. Turn the switch on, then run an Endless session.'; return x; }
+      var when = new Date(), p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+      var name = 'scripture-memory-sessions-' + when.getFullYear() + p2(when.getMonth() + 1) + p2(when.getDate()) + '-' + p2(when.getHours()) + p2(when.getMinutes()) + '.zip';
+      var bytes = DebugLog.buildZip(x.files, when), blob = new Blob([bytes], { type: 'application/zip' }), file = null;
+      var summary = x.count + ' recording' + (x.count === 1 ? '' : 's') + ', ' + fmtBytes(bytes.length);
+      try { file = new File([blob], name, { type: 'application/zip' }); } catch (e) {}
+      var canShare = !!(file && navigator.share && navigator.canShare && navigator.canShare({ files: [file] }));
+      x.name = name; x.bytes = bytes;
+      function showReady(why) {
+        msgEl.textContent = why + ' ' + summary + '.'; readyEl.textContent = '';
+        if (canShare) readyEl.appendChild(h('button', { class: 'btn primary', onclick: function () { navigator.share({ files: [file], title: 'Scripture Memory session recordings' }).catch(function () {}); } }, 'Share export'));
+        readyEl.appendChild(h('button', { class: 'btn', onclick: function () { download(name, 'application/zip', blob); } }, 'Save to Files / Downloads'));
+      }
+      if (!canShare) { download(name, 'application/zip', blob); msgEl.textContent = 'Downloaded ' + name + ' (' + summary + ').'; return x; }
+      return navigator.share({ files: [file], title: 'Scripture Memory session recordings' }).then(function () { msgEl.textContent = 'Shared ' + name + ' (' + summary + ').'; return x; }, function (e) {
+        showReady(e && e.name === 'AbortError' ? 'Share cancelled.' : 'The share sheet needs a fresh tap.'); return x;
+      });
+    }).catch(function (e) { msgEl.textContent = 'Export failed: ' + (e && e.message || e); });
+  }
   /** Builds the zip, then opens the share sheet (AirDrop, Messages, Files...) or falls back to a download. */
   function exportDebug(msgEl, readyEl) {
     msgEl.textContent = 'Building the export…'; readyEl.textContent = '';
@@ -1882,6 +1942,7 @@
       if (started || !gated) return;
       started = true;
       if (window.DebugLog && DebugLog.useUser) { try { DebugLog.useUser(uid); } catch (e) {} }
+      if (window.SessionRec) { try { SessionRec.useUser(uid); } catch (e) {} }
       hydrateDeck();
       gated = false;
       document.body.classList.remove('gated');
@@ -1903,6 +1964,7 @@
     }
     if (window.DebugLog && DebugLog.useUser) {
       try { DebugLog.useUser(uid); } catch (e) {}
+      if (window.SessionRec) { try { SessionRec.useUser(uid); } catch (e) {} }
       if (DebugLog.adoptLegacyIfNeeded) {
         var fallback = setTimeout(start, 4000);
         DebugLog.adoptLegacyIfNeeded(uid).then(function () { clearTimeout(fallback); start(); }, function () { clearTimeout(fallback); start(); });
@@ -2044,6 +2106,23 @@
     refreshDebugStats(dstat);
     DebugLog.prune();
 
+    // sm-v26.1: test-only rrweb session recording (default off)
+    cur.appendChild(row('Record sessions for debugging', chk('recordSessions', function (on) { if (!on) endStudySession('setting-off'); renderSettings(); }),
+      'Test only. Records the screen of each Endless session (no audio, no mic) with a marker for every verse and attempt, linked by id to the audio clips above. Takes effect the next time you start Endless. Kept on this phone for 14 days or 300 recordings (and at most ~150 MB).'));
+    var rstat = h('p', { class: 'dim small', id: 'recstats' }, 'Counting…');
+    var rmsg = h('p', { class: 'dim small', id: 'recmsg', 'aria-live': 'polite' });
+    var rready = h('div', { class: 'actions row', id: 'recready' });
+    cur.appendChild(rstat);
+    cur.appendChild(h('div', { class: 'actions row' },
+      h('button', { class: 'btn primary', id: 'recexport', onclick: function () { exportRecordings(rmsg, rready); } }, 'Export session recordings'),
+      h('button', { class: 'btn danger', id: 'recclear', onclick: function () {
+        if (!confirm('Delete every saved session recording from this phone?')) return;
+        SessionRec.clear().then(function () { rready.textContent = ''; rmsg.textContent = 'Session recordings cleared.'; refreshRecStats(rstat); });
+      } }, 'Clear recordings')));
+    cur.appendChild(rmsg); cur.appendChild(rready);
+    refreshRecStats(rstat);
+    SessionRec.prune();
+
     group('Sync & backup');
     var cloudBox = h('div', { id: 'cloudbox' });
     cur.appendChild(cloudBox);
@@ -2053,7 +2132,7 @@
 
     group('Data');
     cur.appendChild(h('div', { class: 'actions row' }, h('button', { class: 'btn danger', onclick: function () {
-      if (confirm('Erase ALL local data (verses, progress, log, settings)?')) { Store.clearAll(); DebugLog.clear().then(function () { location.reload(); }); } } }, 'Erase all data')));
+      if (confirm('Erase ALL local data (verses, progress, log, settings)?')) { Store.clearAll(); Promise.all([DebugLog.clear(), window.SessionRec ? SessionRec.clear() : null]).then(function () { location.reload(); }); } } }, 'Erase all data')));
 
     group('About & method');
     cur.appendChild(h('div', { class: 'about' },
@@ -2080,6 +2159,7 @@
     if (!signedIn()) { renderGate(); return; }
     Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) { var on = b.getAttribute('data-tab') === tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     if (tab !== 'study') {
+      endStudySession('left-today-tab');
       if (study.sess) { study.sess.cancel(); study.sess = null; if (study.mode === 'listening') study.mode = 'idle'; }
       if (study.endless) bookmarkEndless(study.cardId, !!study.result);
       if (study.result && !study.result.committed) { settlePending(); study.mode = 'idle'; }
@@ -2132,6 +2212,7 @@
       clipState: clipState, whisperState: whisperState, fakeWhisper: function (fn) { asrStub = fn || null; whisperState.failed = false; whisperState.fails = 0; }, fakeChecker: function (fn) { checkStub = fn || null; checkState.failed = false; checkState.fails = 0; checkState.phase = fn ? 'ready' : 'idle'; }, checkState: checkState,
       suspect: noteClipSuspect, version: APP_VERSION, lastError: function () { return DebugLog.lastError(); },
       buildExport: function () { return DebugLog.buildExport(exportMeta()); },
+      exportRecordings: function () { var m = document.createElement('p'), r = document.createElement('div'); return exportRecordings(m, r).then(function (x) { return { msg: m.textContent, count: x && x.count, name: x && x.name, bytes: x && x.bytes }; }); },
       exportDebug: function () { var m = document.createElement('p'), r = document.createElement('div'); return exportDebug(m, r).then(function () { return m.textContent; }); }
     }
   };
@@ -2139,12 +2220,14 @@
     Store.setUser(Cloud.state().uid);
     Store.adoptLegacy(Cloud.state().uid);
     if (window.DebugLog && DebugLog.useUser) DebugLog.useUser(Cloud.state().uid);
+    if (window.SessionRec) SessionRec.useUser(Cloud.state().uid);
     hydrateDeck();
     gated = false;
     document.body.classList.remove('gated');
     var tabsEl = document.getElementById('tabs');
     if (tabsEl) tabsEl.hidden = false;
     DebugLog.prune();
+    if (window.SessionRec) SessionRec.prune();
     setTab();
     if (window.Cloud) {
       window.Cloud.attach({

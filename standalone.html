@@ -2979,16 +2979,17 @@ window.EXTRA_VERSES = [
     whisperModel: 'Xenova/whisper-tiny.en',
     strictAsr: 'either',                           // Review/Endless grading: 'either' (default since sm-v25) | 'whisper' | 'webspeech'
     strictAsrChosen: false,                        // true once the user picks a policy in Settings (then migrations leave it alone)
-    settingsVer: 26,
+    settingsVer: 27,
     strictModel: 'Xenova/whisper-base.en',         // model used to re-read the attempt clip
     correctRepeats: 3, blockMode: 'stay',          // 'stay' on a card until its day is done | 'cycle'
-    autoAdvanceMs: 1800, autoListen: true,
+    autoAdvanceMs: 0, autoListen: true,             // sm-v26-notecard: 0 = wait for Next on a pass; a value set in Advanced is honored
     dayOffset: 0, demoDayOffset: 0,
     demoMode: false, sound: true,
     saveClips: true,                               // debug log: keep a short audio clip of each spoken attempt
     closeCheck: true,                              // sm-v26: close misses (1-5 words off) are re-read by a larger Whisper that decides
     closeCheckModel: 'Xenova/whisper-small.en',
-    closeCheckPrompt: 'off'                        // 'off' | 'guarded' (verse text as Whisper prompt, only with corroboration)
+    closeCheckPrompt: 'off',                       // 'off' | 'guarded' (verse text as Whisper prompt, only with corroboration)
+    recordSessions: false                          // sm-v26.1: test-only rrweb recording of each Endless session (off by default)
   };
 
   /**
@@ -3006,6 +3007,13 @@ window.EXTRA_VERSES = [
       // Only the untouched old default moves; a value the user chose in Settings is kept.
       if (s.silenceMs == null || s.silenceMs === 1500) s.silenceMs = 4000;
       s.settingsVer = 26; changed = true;
+    }
+    if (!(s.settingsVer >= 27)) {
+      // sm-v26-notecard: a pass holds on the turned-over card until Next. The old 1800 ms default
+      // was listed in Advanced but never actually used (the timer was a hard-coded 700 ms).
+      // Only the untouched old default moves; a delay the user chose is kept and now honored.
+      if (s.autoAdvanceMs == null || s.autoAdvanceMs === 1800) s.autoAdvanceMs = 0;
+      s.settingsVer = 27; changed = true;
     }
     return { settings: s, changed: changed };
   }
@@ -3869,6 +3877,240 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 
 </script>
 <script>
+/* sessionrec.js — sm-v26.1 debug session recording (rrweb). TEST-ONLY, off by default ("Record sessions for debugging").
+   One continuous rrweb recording per Endless session, with markers per verse and per attempt. Stored on this device only
+   (IndexedDB), pruned like audio clips (14 days / 300 items) plus a size cap, exported as a zip from Settings.
+   - rrweb (vendor/rrweb-record-2.3.1.min.js, ~24 KiB gzipped) is loaded lazily, only when a recording actually starts.
+   - It never opens the microphone and never records audio: markers link to the existing attempt clips by id (attemptId = debug record id).
+   - It never starts on the Verses tab (that tab renders ~750 KB of DOM); a recording also ends if the app leaves the Today tab.
+   Pure helpers (planPrune, exportFiles, markers) also load in Node for unit tests. Nothing here touches grading or scheduling. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(root);
+  else root.SessionRec = factory(root);
+})(typeof self !== 'undefined' ? self : this, function (root) {
+  'use strict';
+
+  var RRWEB_URL = 'vendor/rrweb-record-2.3.1.min.js', RRWEB_VERSION = '2.3.1';
+  var DB_NAME = 'sm-rec', DB_VERSION = 1, dbName = DB_NAME;
+  var LIMITS = { days: 14, maxItems: 300, maxEventsPerRecording: 60000, maxBytesPerRecording: 15 * 1024 * 1024, maxTotalBytes: 150 * 1024 * 1024 };
+  var DAY_MS = 86400000, FLUSH_MS = 5000, LOAD_TIMEOUT_MS = 8000;
+
+  function supported() { return !!root.indexedDB; }
+
+  // ---------- pure helpers ----------
+  /** list: [{id, tsMs, bytes}] -> ids to delete: older than `days`, beyond `maxItems` newest, or beyond the total-bytes cap (oldest first). */
+  function planPrune(list, now, limits) {
+    var L = Object.assign({}, LIMITS, limits || {}), cut = now - L.days * DAY_MS, del = [], kept = [];
+    list.slice().sort(function (a, b) { return b.tsMs - a.tsMs; }).forEach(function (r, i) {
+      if (r.tsMs < cut || i >= L.maxItems) del.push(r.id); else kept.push(r);
+    });
+    var total = 0;
+    kept.forEach(function (r, i) {   // newest first: keep until the budget is spent (the newest one always stays)
+      total += r.bytes || 0;
+      if (total > L.maxTotalBytes && i > 0) del.push(r.id);
+    });
+    return del;
+  }
+  function p2(n) { return (n < 10 ? '0' : '') + n; }
+  function stamp(ms) { var d = new Date(ms); return d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + '-' + p2(d.getHours()) + p2(d.getMinutes()) + p2(d.getSeconds()); }
+  function fileFor(rec) { return 'sessions/' + stamp(rec.tsMs) + '_' + rec.id + '.json'; }
+  function summarize(rec) {
+    var ms = rec.markers || [], attempts = ms.filter(function (m) { return m.tag === 'attempt'; });
+    return { id: rec.id, file: fileFor(rec), startedAt: new Date(rec.tsMs).toISOString(), endedAt: rec.endedMs ? new Date(rec.endedMs).toISOString() : null,
+      durationMs: rec.endedMs ? rec.endedMs - rec.tsMs : null, status: rec.status === 'recording' ? 'interrupted (the page closed before the session ended)' : rec.status,
+      endReason: rec.endReason || null, kind: rec.kind, events: rec.eventCount, bytes: rec.bytes,
+      verses: ms.filter(function (m) { return m.tag === 'verse'; }).length, attempts: attempts.length,
+      attemptIds: attempts.map(function (m) { return m.data && m.data.attemptId; }).filter(Boolean) };
+  }
+  var README = 'Scripture Memory session recordings (rrweb ' + RRWEB_VERSION + ')\n\n' +
+    'Each sessions/<time>_<id>.json holds one continuous recording of one Endless session:\n' +
+    '  events   rrweb events (a full DOM snapshot, then incremental changes). Replay with rrweb-player / rrweb Replayer: new rrweb.Replayer(events)\n' +
+    '  markers  [{t (ms since the session started), at (epoch ms), tag, data}] where tag is session-start | verse | attempt | outcome | session-end\n' +
+    '           (the same markers are also inside events as rrweb custom events, type 5)\n' +
+    'No audio is recorded. attempt markers carry attemptId = the id of the attempt in the debug-log export (attempts.json, and the clip file named\n' +
+    'for that attempt in audio/), so a moment in the replay lines up with its transcript, grade and audio clip.\n' +
+    'sessions-index.json summarises every recording. Text typed into inputs is masked.\n';
+  /** recs -> [{name, data}] for DebugLog.buildZip */
+  function exportFiles(recs, meta) {
+    var files = [], index = [];
+    recs.slice().sort(function (a, b) { return a.tsMs - b.tsMs; }).forEach(function (rec) {
+      var s = summarize(rec);
+      files.push({ name: s.file, data: JSON.stringify({ format: 'rrweb-events', rrwebVersion: RRWEB_VERSION, session: s, meta: rec.meta || {}, markers: rec.markers || [], events: rec.events || [] }) });
+      index.push(s);
+    });
+    files.unshift({ name: 'sessions-index.json', data: JSON.stringify({ export: Object.assign({ exportedAt: new Date().toISOString(), recordings: recs.length, rrwebVersion: RRWEB_VERSION }, meta || {}), sessions: index }, null, 2) });
+    files.unshift({ name: 'README.txt', data: README });
+    return files;
+  }
+
+  // ---------- persistence (IndexedDB, own database so the attempt log is never at risk) ----------
+  var dbP = null, queue = Promise.resolve(), lastErr = null;
+  function setError(e) { lastErr = e ? String((e && e.message) || e) : null; try { if (lastErr) console.warn('session recording:', lastErr); } catch (x) {} }
+  function lastError() { return lastErr; }
+  function useUser(uid) {
+    var next = uid ? DB_NAME + '-' + uid : DB_NAME;
+    if (next === dbName) return;
+    dbName = next; dbP = null; queue = Promise.resolve();
+  }
+  function openDb() {
+    if (dbP) return dbP;
+    dbP = new Promise(function (res, rej) {
+      var q = root.indexedDB.open(dbName, DB_VERSION);
+      q.onupgradeneeded = function () { var db = q.result; if (!db.objectStoreNames.contains('sessions')) db.createObjectStore('sessions', { keyPath: 'id' }); };
+      q.onsuccess = function () { res(q.result); };
+      q.onerror = function () { dbP = null; rej(q.error); };
+      q.onblocked = function () { dbP = null; rej(new Error('IndexedDB blocked')); };
+    });
+    return dbP;
+  }
+  function req(r) { return new Promise(function (res, rej) { r.onsuccess = function () { res(r.result); }; r.onerror = function () { rej(r.error); }; }); }
+  function txDone(tx) { return new Promise(function (res, rej) { tx.oncomplete = res; tx.onerror = function () { rej(tx.error); }; tx.onabort = function () { rej(tx.error || new Error('tx aborted')); }; }); }
+  function enqueue(fn) { var p = queue.then(fn); queue = p.catch(function () {}); return p; }
+  function putRec(rec) {
+    if (!supported()) return Promise.resolve();
+    return enqueue(function () { return openDb().then(function (db) { var tx = db.transaction('sessions', 'readwrite'); tx.objectStore('sessions').put(rec); return txDone(tx); }); })
+      .catch(function (e) { setError(e); });
+  }
+  function all() {
+    if (!supported()) return Promise.resolve([]);
+    return enqueue(function () { return openDb().then(function (db) { return req(db.transaction('sessions').objectStore('sessions').getAll()); }); })
+      .then(function (r) { return r || []; }).catch(function (e) { setError(e); return []; });
+  }
+  /** Lightweight list for Settings (no events): newest first. */
+  function list() {
+    return all().then(function (recs) {
+      return recs.sort(function (a, b) { return b.tsMs - a.tsMs; }).map(function (r) { var s = summarize(r); s.tsMs = r.tsMs; return s; });
+    });
+  }
+  function stats() {
+    return all().then(function (recs) {
+      var bytes = 0, markers = 0; recs.forEach(function (r) { bytes += r.bytes || 0; markers += (r.markers || []).length; });
+      return { supported: supported(), recordings: recs.length, bytes: bytes, markers: markers, active: !!cur, lastError: lastErr };
+    });
+  }
+  function prune() {
+    return all().then(function (recs) {
+      var del = planPrune(recs.map(function (r) { return { id: r.id, tsMs: r.tsMs, bytes: r.bytes }; }), Date.now());
+      if (!del.length) return 0;
+      return enqueue(function () { return openDb().then(function (db) { var tx = db.transaction('sessions', 'readwrite'), s = tx.objectStore('sessions'); del.forEach(function (id) { s.delete(id); }); return txDone(tx); }); })
+        .then(function () { return del.length; });
+    }).catch(function (e) { setError(e); return 0; });
+  }
+  function clear() {
+    if (!supported()) return Promise.resolve();
+    return enqueue(function () { return openDb().then(function (db) { var tx = db.transaction('sessions', 'readwrite'); tx.objectStore('sessions').clear(); return txDone(tx); }); }).catch(setError);
+  }
+  /** Zip bytes for DebugLog.buildZip; id = one recording, or all when omitted. Resolves {files, count} (count 0 = nothing recorded). */
+  function exportData(id, meta) {
+    return all().then(function (recs) {
+      if (id) recs = recs.filter(function (r) { return r.id === id; });
+      return { files: recs.length ? exportFiles(recs, meta) : [], count: recs.length, recs: recs };
+    });
+  }
+
+  // ---------- recording ----------
+  var cur = null, rrwebP = null, testRecorder = null;
+  function loadRrweb() {
+    if (testRecorder) return Promise.resolve(testRecorder);
+    if (rrwebP) return rrwebP;
+    rrwebP = new Promise(function (res, rej) {
+      var pick = function () { var g = root.rrwebRecord; var fn = g && (typeof g === 'function' ? g : g.record); return fn || null; };
+      if (pick()) { res(pick()); return; }
+      if (typeof document === 'undefined') { rej(new Error('no document')); return; }
+      var s = document.createElement('script'), t = setTimeout(function () { rej(new Error('rrweb load timed out')); }, LOAD_TIMEOUT_MS);
+      s.src = RRWEB_URL; s.async = true;
+      s.onload = function () { clearTimeout(t); var f = pick(); f ? res(f) : rej(new Error('rrweb loaded but record() is missing')); };
+      s.onerror = function () { clearTimeout(t); rej(new Error('could not load ' + RRWEB_URL)); };
+      document.head.appendChild(s);
+    }).catch(function (e) { rrwebP = null; throw e; });
+    return rrwebP;
+  }
+  function rid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function snapshotRec(c, status) {
+    return { id: c.id, tsMs: c.tsMs, endedMs: c.endedMs || null, status: status, endReason: c.endReason || null, kind: c.kind, meta: c.meta, markers: c.markers, events: c.events,
+      eventCount: c.events.length, bytes: c.bytes };
+  }
+  function flush(c) {
+    c = c || cur;
+    if (!c) return Promise.resolve();
+    clearTimeout(c.timer); c.timer = null;
+    if (!c.dirty && !c.endedMs) return Promise.resolve();
+    c.dirty = false;
+    return putRec(snapshotRec(c, c.endedMs ? 'complete' : 'recording'));
+  }
+  function schedule(c) { c.dirty = true; if (!c.timer) c.timer = setTimeout(function () { c.timer = null; flush(c); }, FLUSH_MS); }
+
+  /** Marker (verse / attempt / outcome ...). Always kept in the recording's marker list; also embedded as an rrweb custom event once recording runs. */
+  function mark(tag, data) {
+    var c = cur;
+    if (!c) return false;
+    var now = Date.now(), m = { t: now - c.tsMs, at: now, tag: tag, data: data || {} };
+    c.markers.push(m);
+    if (c.stop && c.rec && c.rec.addCustomEvent) { try { c.rec.addCustomEvent(tag, m.data); } catch (e) {} }
+    schedule(c);
+    return true;
+  }
+  /** opts: { kind, tab (the visible tab, must be 'study'), allowed() -> still on the Today tab, meta }. Resolves true once rrweb is recording, false when skipped. */
+  function begin(opts) {
+    opts = opts || {};
+    if (cur) return cur.ready;
+    if (opts.tab && opts.tab !== 'study') return Promise.resolve(false);   // never on the Verses (or any non-Today) tab
+    if (!supported()) return Promise.resolve(false);
+    var c = { id: rid(), tsMs: Date.now(), kind: opts.kind || 'endless', meta: Object.assign({ rrwebVersion: RRWEB_VERSION }, opts.meta || {}), markers: [], events: [], bytes: 0, stop: null, rec: null, timer: null, dirty: false, endedMs: 0, allowed: opts.allowed || null };
+    cur = c;
+    mark('session-start', { kind: c.kind });
+    c.ready = loadRrweb().then(function (rec) {
+      if (cur !== c) return false;                                   // the session ended while rrweb was loading
+      if (c.allowed && !c.allowed()) { end('left-today-tab', c); return false; }
+      c.rec = rec;
+      c.stop = rec({
+        emit: function (ev) {
+          if (cur !== c) return;
+          c.events.push(ev); c.bytes += JSON.stringify(ev).length; schedule(c);
+          if (c.events.length >= LIMITS.maxEventsPerRecording || c.bytes >= LIMITS.maxBytesPerRecording) end('size-cap', c);
+        },
+        maskAllInputs: true, recordCanvas: false, collectFonts: false, inlineImages: false,
+        sampling: { mousemove: false, mouseInteraction: true, scroll: 150, input: 'last' }
+      }) || function () {};
+      // markers made while rrweb was loading are replayed into the event stream too
+      c.markers.forEach(function (m) { try { if (rec.addCustomEvent) rec.addCustomEvent(m.tag, m.data); } catch (e) {} });
+      return true;
+    }).catch(function (e) { setError(e); c.meta.error = String(e && e.message || e); if (cur === c) end('rrweb-unavailable', c); return false; });
+    return c.ready;
+  }
+  /** Ends the current recording (idempotent). Resolves once it is saved. Recordings that never produced an event are discarded. */
+  function end(reason, c) {
+    c = c || cur;
+    if (!c || cur !== c) return Promise.resolve(null);
+    var hadRrweb = !!c.stop;
+    try { if (c.stop) c.stop(); } catch (e) {}
+    c.stop = null; c.endReason = reason || 'stopped'; c.endedMs = Date.now();
+    cur = null;
+    c.markers.push({ t: c.endedMs - c.tsMs, at: c.endedMs, tag: 'session-end', data: { reason: c.endReason } });
+    clearTimeout(c.timer); c.timer = null;
+    if (!c.events.length && !hadRrweb) return Promise.resolve(null);   // nothing recorded (rrweb never started): keep no empty file
+    return putRec(snapshotRec(c, 'complete')).then(prune).then(function () { return { id: c.id, events: c.events.length, markers: c.markers.length, reason: c.endReason }; });
+  }
+  function active() { return !!cur; }
+  function current() { return cur ? { id: cur.id, events: cur.events.length, markers: cur.markers.length, bytes: cur.bytes, recording: !!cur.stop } : null; }
+
+  // Keep the stored copy fresh when the page is hidden or closed (iOS can kill a hidden tab without a further event).
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden' && cur) flush(cur); });
+    if (root.addEventListener) root.addEventListener('pagehide', function () { if (cur) flush(cur); });
+  }
+
+  return {
+    LIMITS: LIMITS, RRWEB_VERSION: RRWEB_VERSION, RRWEB_URL: RRWEB_URL, supported: supported, begin: begin, end: end, mark: function (t, d) { return mark(t, d); }, active: active, current: current,
+    list: list, stats: stats, prune: prune, clear: clear, exportData: exportData, useUser: useUser, lastError: lastError, flush: function () { return flush(cur); },
+    // pure helpers + test hooks
+    planPrune: planPrune, exportFiles: exportFiles, summarize: summarize, fileFor: fileFor,
+    _setRecorder: function (fn) { testRecorder = fn || null; }
+  };
+});
+
+</script>
+<script>
 /* cloud.js — optional Supabase sync. The app works fully without it (signed out, offline, or if supabase-js failed to load).
    Signed in, it: (1) uploads every debug attempt + its audio clip, (2) syncs card progress across devices (last write wins per card),
    (3) reads the verse list from public.verses. Sign-in uses the default emailed link: paste it into the app (verifyOtp token_hash), which works inside the home-screen app. A 6-digit code is also accepted if the email includes one.
@@ -4658,7 +4900,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   // ---------- debug log (on-device, IndexedDB) ----------
   // One record per recite attempt, written at the same moments the existing results log is. Recording never touches grading,
   // scheduling or the UI: every write is asynchronous, queued and failure-tolerant.
-  var APP_VERSION = 'sm-v26-notecard';
+  var APP_VERSION = 'sm-v26.2';
   var SESSION_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   var VOICE_RMS = 0.02;
   var clipState = { off: false, reason: '', suspects: 0 };   // off: a recorder failure turned clip capture off for this session
@@ -4696,6 +4938,31 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     return (keepClip() || hybridOn()) && (settings.engine === 'whisper' || !clipState.off);
   }
   /** Loud audio but nothing recognised. Only a run of these (no recognised attempt between) pauses clips: one is usually a recogniser stall. */
+  // ---------- sm-v26.1 session recording (rrweb; test-only, setting off by default) ----------
+  // One continuous recording per Endless session. begin/endStudySession sit next to startEndless/stopEndless. rrweb is only fetched when the
+  // setting is on and a session starts, never on the Verses tab, never opens a mic: attempts are linked to their audio clips by id.
+  var lastMarkedCard = null;
+  function recOn() { return !!(settings.recordSessions && window.SessionRec); }
+  function beginStudySession(kind) {
+    lastMarkedCard = null;
+    if (!recOn() || tab !== 'study') return;
+    SessionRec.begin({ kind: kind || 'endless', tab: tab, allowed: function () { return tab === 'study' && study.endless; },
+      meta: { appVersion: APP_VERSION, userAgent: navigator.userAgent, engine: settings.engine, strictAsr: settings.strictAsr, demo: isDemo(), startDay: today() } });
+    markVerse();
+  }
+  function endStudySession(reason) {
+    lastMarkedCard = null;
+    if (window.SessionRec && SessionRec.active()) SessionRec.end(reason || 'stopped');
+  }
+  function recMark(tag, data) { if (window.SessionRec && SessionRec.active()) SessionRec.mark(tag, data); }
+  /** One 'verse' marker each time the Endless session moves to a different card. */
+  function markVerse() {
+    if (!window.SessionRec || !SessionRec.active() || !study.endless || !study.cardId || study.cardId === lastMarkedCard) return;
+    var c = cardById(study.cardId); if (!c) return;
+    lastMarkedCard = study.cardId;
+    recMark('verse', { cardId: c.id, ref: c.ref, translation: c.translation, phase: c.phase, index: (study.endlessSeen ? study.endlessSeen.length : 0) });
+  }
+
   function noteClipSuspect(why) {
     if (settings.engine === 'whisper' || clipState.off) return;
     clipState.suspects++;
@@ -4740,6 +5007,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     lastDebugId = rec.id; lastDebugAt = Date.now();
     if (m.asr) rec.asr = m.asr;
     DebugLog.add(rec, typed || !keepClip() ? null : (m.clip ? Promise.resolve(m.clip).then(stripAudio) : m.clip));
+    recMark('attempt', { attemptId: rec.id, cardId: rec.cardId, ref: rec.ref, kind: rec.kind, typed: !!typed, transcript: rec.transcript });
     return rec.id;
   }
 
@@ -5368,6 +5636,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   /** Results log entry (history, CSV) + the matching debug record (same id) gets its committed outcome. */
   function logAttempt(e, debugPatch) {
     log.push(e); saveLog();
+    if (e.id) recMark('outcome', { attemptId: e.id, ref: e.ref, grade: e.grade, errors: e.errors });
     if (e.id) DebugLog.update(e.id, function (rec) {
       rec.committed = true; rec.outcome = e.grade; rec.detail = e.detail; rec.errors = e.errors;
       if (debugPatch) Object.keys(debugPatch).forEach(function (k) { rec[k] = debugPatch[k]; });
@@ -5387,6 +5656,16 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     if (tab === 'study' && rvAttached() && currentCard() && study.mode !== 'result') updateRecite(currentCard());
   }
   function autoAdvance() { if (study.mode === 'result') nextPressed(); }
+  /** Passes wait for Next when autoAdvanceMs is 0 (the default). A positive value in Advanced is honored, including Endless. */
+  function schedulePassAdvance(extraMs) {
+    clearTimeout(study.timer);
+    var hold = settings.autoAdvanceMs || 0;
+    if (hold > 0) study.timer = setTimeout(autoAdvance, hold + (extraMs || 0));
+  }
+  /** Misses wait for a tap (Say it again / Next card). There is no Advanced delay for misses. */
+  function scheduleMissAdvance() {
+    clearTimeout(study.timer);
+  }
   function resumeAfterBlockFail() {
     if (study.mode !== 'result') return;
     study.result = null; study.mode = 'idle'; study.msg = '';
@@ -5455,11 +5734,12 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
       } else {
         study.result = { kind: kind, text: text, loose: g, out: out, committed: true, day: card.blockDay, soundedLike: wvB };
         renderStudy();
-        study.timer = setTimeout(resumeAfterBlockFail, BLOCK_FAIL_HOLD_MS);
+        scheduleMissAdvance();   // wait for Say it again; New Verses passes still move on by themselves
       }
       return;
     }
-    // Strict kinds (review, correction, endless, practice): one result, shown inline, then auto-advance.
+    // Strict kinds (review, correction, endless, practice): one result, shown on the turned-over card.
+    // A pass holds until Next (or auto-advances after autoAdvanceMs, if that is set in Advanced). A miss holds until Say it again or Next card.
     var d = G.gradeStrict(text, card.text, []);
     var r = { kind: kind, text: text, diff: d, overridden: [], committed: false, via: via, peeked: study.hint >= 2, stamp: Date.now(), taps: 0 };
     r.trNotes = translationNotesFor(card, d.ops);
@@ -5477,8 +5757,8 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     playGradeSound(d.pass);
     if (d.pass) { commitResult(); r.markIdx = addMark(markKind(card)); }
     renderStudy();
-    // A pass that leaned on a sound-alike stays up a little longer so the accepted word can be read.
-    study.timer = setTimeout(autoAdvance, d.pass ? REVIEW_PASS_HOLD_MS + (acc ? ACCEPTED_HOLD_MS : 0) : FAIL_HOLD_MS + (r.trNotes.length || r.soundedLike ? 1500 : 0));
+    if (d.pass) schedulePassAdvance(acc ? ACCEPTED_HOLD_MS : 0);
+    else scheduleMissAdvance();
   }
 
   /** A badly failed strict attempt that matches another verse much better (deck cards + EXTRA_VERSES). Still a miss for this card. */
@@ -5512,10 +5792,10 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
       commitResult();
       r.markIdx = addMark(markKind(card));
       renderStudy();
-      study.timer = setTimeout(autoAdvance, REVIEW_PASS_HOLD_MS);
+      schedulePassAdvance(0);
     } else {
       renderStudy();
-      study.timer = setTimeout(autoAdvance, FAIL_HOLD_MS + 1000);
+      scheduleMissAdvance();
     }
   }
 
@@ -5689,9 +5969,11 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     setTab();
     window.scrollTo(0, 0);
     if (resuming) note('Resuming at ' + next.ref, 2800);
+    beginStudySession('endless');
     if (settings.autoListen && canListen()) startListening();
   }
   function stopEndless() {
+    endStudySession('stopped');
     if (study.sess) { study.sess.cancel(); study.sess = null; }
     var cur = study.cardId, hadResult = !!study.result;
     bookmarkEndless(cur, hadResult);
@@ -5758,6 +6040,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 
   function renderStudy() {
     if (tab !== 'study') return;
+    if (window.SessionRec && SessionRec.active() && !study.endless) endStudySession('ended'); else markVerse();
     var card = currentCard();
     if (isSession() && !card) study.inSession = false;
     if (isSession() && card) {
@@ -6346,6 +6629,36 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
       thresholds: { simMin: settings.simMin, lenMin: settings.lenMin, lenMax: settings.lenMax, silenceMs: settings.silenceMs, correctRepeats: settings.correctRepeats },
       retention: DebugLog.LIMITS };
   }
+  function refreshRecStats(el) {
+    if (!window.SessionRec) { el.textContent = 'Session recording is not available here.'; return; }
+    SessionRec.stats().then(function (st) {
+      if (!st.supported) { el.textContent = 'This browser cannot keep session recordings (no IndexedDB).'; return; }
+      el.textContent = st.recordings + ' session recording' + (st.recordings === 1 ? '' : 's') + ' · ' + fmtBytes(st.bytes) + ' used' + (st.active ? ' · recording now' : '') + (st.lastError ? ' · last error: ' + st.lastError : '');
+    });
+  }
+  /** Same flow as exportDebug: one zip (README, sessions-index.json, sessions/<time>_<id>.json), share sheet or a download. */
+  function exportRecordings(msgEl, readyEl) {
+    msgEl.textContent = 'Building the export…'; readyEl.textContent = '';
+    return SessionRec.flush().then(function () { return SessionRec.exportData(null, { appVersion: APP_VERSION, userAgent: navigator.userAgent, retention: SessionRec.LIMITS }); }).then(function (x) {
+      if (!x.count) { msgEl.textContent = 'No session recordings yet. Turn the switch on, then run an Endless session.'; return x; }
+      var when = new Date(), p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+      var name = 'scripture-memory-sessions-' + when.getFullYear() + p2(when.getMonth() + 1) + p2(when.getDate()) + '-' + p2(when.getHours()) + p2(when.getMinutes()) + '.zip';
+      var bytes = DebugLog.buildZip(x.files, when), blob = new Blob([bytes], { type: 'application/zip' }), file = null;
+      var summary = x.count + ' recording' + (x.count === 1 ? '' : 's') + ', ' + fmtBytes(bytes.length);
+      try { file = new File([blob], name, { type: 'application/zip' }); } catch (e) {}
+      var canShare = !!(file && navigator.share && navigator.canShare && navigator.canShare({ files: [file] }));
+      x.name = name; x.bytes = bytes;
+      function showReady(why) {
+        msgEl.textContent = why + ' ' + summary + '.'; readyEl.textContent = '';
+        if (canShare) readyEl.appendChild(h('button', { class: 'btn primary', onclick: function () { navigator.share({ files: [file], title: 'Scripture Memory session recordings' }).catch(function () {}); } }, 'Share export'));
+        readyEl.appendChild(h('button', { class: 'btn', onclick: function () { download(name, 'application/zip', blob); } }, 'Save to Files / Downloads'));
+      }
+      if (!canShare) { download(name, 'application/zip', blob); msgEl.textContent = 'Downloaded ' + name + ' (' + summary + ').'; return x; }
+      return navigator.share({ files: [file], title: 'Scripture Memory session recordings' }).then(function () { msgEl.textContent = 'Shared ' + name + ' (' + summary + ').'; return x; }, function (e) {
+        showReady(e && e.name === 'AbortError' ? 'Share cancelled.' : 'The share sheet needs a fresh tap.'); return x;
+      });
+    }).catch(function (e) { msgEl.textContent = 'Export failed: ' + (e && e.message || e); });
+  }
   /** Builds the zip, then opens the share sheet (AirDrop, Messages, Files...) or falls back to a download. */
   function exportDebug(msgEl, readyEl) {
     msgEl.textContent = 'Building the export…'; readyEl.textContent = '';
@@ -6476,6 +6789,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
       if (started || !gated) return;
       started = true;
       if (window.DebugLog && DebugLog.useUser) { try { DebugLog.useUser(uid); } catch (e) {} }
+      if (window.SessionRec) { try { SessionRec.useUser(uid); } catch (e) {} }
       hydrateDeck();
       gated = false;
       document.body.classList.remove('gated');
@@ -6497,6 +6811,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     }
     if (window.DebugLog && DebugLog.useUser) {
       try { DebugLog.useUser(uid); } catch (e) {}
+      if (window.SessionRec) { try { SessionRec.useUser(uid); } catch (e) {} }
       if (DebugLog.adoptLegacyIfNeeded) {
         var fallback = setTimeout(start, 4000);
         DebugLog.adoptLegacyIfNeeded(uid).then(function () { clearTimeout(fallback); start(); }, function () { clearTimeout(fallback); start(); });
@@ -6576,7 +6891,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     } }, 'Preload Whisper model'), st));
     cur.appendChild(row('Silence that ends a recitation (ms)', num('silenceMs', 600, 5000, 100)));
     cur.appendChild(row('Auto-start listening on next card', chk('autoListen')));
-    cur.appendChild(row('Auto-advance delay after a pass (ms)', num('autoAdvanceMs', 500, 6000, 100)));
+    cur.appendChild(row('Auto-advance delay after a pass (ms)', num('autoAdvanceMs', 0, 6000, 100), '0 waits for Next card. Misses always wait for a tap. Does not apply to New Verses reps, which still move on by themselves after a pass.'));
     cur.appendChild(row('Language', sel('lang', [['en-US', 'English (US)'], ['en-GB', 'English (UK)']]), 'English only in v1.'));
 
     group('Grading');
@@ -6638,6 +6953,23 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     refreshDebugStats(dstat);
     DebugLog.prune();
 
+    // sm-v26.1: test-only rrweb session recording (default off)
+    cur.appendChild(row('Record sessions for debugging', chk('recordSessions', function (on) { if (!on) endStudySession('setting-off'); renderSettings(); }),
+      'Test only. Records the screen of each Endless session (no audio, no mic) with a marker for every verse and attempt, linked by id to the audio clips above. Takes effect the next time you start Endless. Kept on this phone for 14 days or 300 recordings (and at most ~150 MB).'));
+    var rstat = h('p', { class: 'dim small', id: 'recstats' }, 'Counting…');
+    var rmsg = h('p', { class: 'dim small', id: 'recmsg', 'aria-live': 'polite' });
+    var rready = h('div', { class: 'actions row', id: 'recready' });
+    cur.appendChild(rstat);
+    cur.appendChild(h('div', { class: 'actions row' },
+      h('button', { class: 'btn primary', id: 'recexport', onclick: function () { exportRecordings(rmsg, rready); } }, 'Export session recordings'),
+      h('button', { class: 'btn danger', id: 'recclear', onclick: function () {
+        if (!confirm('Delete every saved session recording from this phone?')) return;
+        SessionRec.clear().then(function () { rready.textContent = ''; rmsg.textContent = 'Session recordings cleared.'; refreshRecStats(rstat); });
+      } }, 'Clear recordings')));
+    cur.appendChild(rmsg); cur.appendChild(rready);
+    refreshRecStats(rstat);
+    SessionRec.prune();
+
     group('Sync & backup');
     var cloudBox = h('div', { id: 'cloudbox' });
     cur.appendChild(cloudBox);
@@ -6647,7 +6979,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
 
     group('Data');
     cur.appendChild(h('div', { class: 'actions row' }, h('button', { class: 'btn danger', onclick: function () {
-      if (confirm('Erase ALL local data (verses, progress, log, settings)?')) { Store.clearAll(); DebugLog.clear().then(function () { location.reload(); }); } } }, 'Erase all data')));
+      if (confirm('Erase ALL local data (verses, progress, log, settings)?')) { Store.clearAll(); Promise.all([DebugLog.clear(), window.SessionRec ? SessionRec.clear() : null]).then(function () { location.reload(); }); } } }, 'Erase all data')));
 
     group('About & method');
     cur.appendChild(h('div', { class: 'about' },
@@ -6674,6 +7006,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     if (!signedIn()) { renderGate(); return; }
     Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) { var on = b.getAttribute('data-tab') === tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     if (tab !== 'study') {
+      endStudySession('left-today-tab');
       if (study.sess) { study.sess.cancel(); study.sess = null; if (study.mode === 'listening') study.mode = 'idle'; }
       if (study.endless) bookmarkEndless(study.cardId, !!study.result);
       if (study.result && !study.result.committed) { settlePending(); study.mode = 'idle'; }
@@ -6726,6 +7059,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
       clipState: clipState, whisperState: whisperState, fakeWhisper: function (fn) { asrStub = fn || null; whisperState.failed = false; whisperState.fails = 0; }, fakeChecker: function (fn) { checkStub = fn || null; checkState.failed = false; checkState.fails = 0; checkState.phase = fn ? 'ready' : 'idle'; }, checkState: checkState,
       suspect: noteClipSuspect, version: APP_VERSION, lastError: function () { return DebugLog.lastError(); },
       buildExport: function () { return DebugLog.buildExport(exportMeta()); },
+      exportRecordings: function () { var m = document.createElement('p'), r = document.createElement('div'); return exportRecordings(m, r).then(function (x) { return { msg: m.textContent, count: x && x.count, name: x && x.name, bytes: x && x.bytes }; }); },
       exportDebug: function () { var m = document.createElement('p'), r = document.createElement('div'); return exportDebug(m, r).then(function () { return m.textContent; }); }
     }
   };
@@ -6733,12 +7067,14 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     Store.setUser(Cloud.state().uid);
     Store.adoptLegacy(Cloud.state().uid);
     if (window.DebugLog && DebugLog.useUser) DebugLog.useUser(Cloud.state().uid);
+    if (window.SessionRec) SessionRec.useUser(Cloud.state().uid);
     hydrateDeck();
     gated = false;
     document.body.classList.remove('gated');
     var tabsEl = document.getElementById('tabs');
     if (tabsEl) tabsEl.hidden = false;
     DebugLog.prune();
+    if (window.SessionRec) SessionRec.prune();
     setTab();
     if (window.Cloud) {
       window.Cloud.attach({

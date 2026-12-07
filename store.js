@@ -90,10 +90,10 @@
     whisperModel: 'Xenova/whisper-tiny.en',
     strictAsr: 'either',                           // Review/Endless grading: 'either' (default since sm-v25) | 'whisper' | 'webspeech'
     strictAsrChosen: false,                        // true once the user picks a policy in Settings (then migrations leave it alone)
-    settingsVer: 26,
+    settingsVer: 27,
     strictModel: 'Xenova/whisper-base.en',         // model used to re-read the attempt clip
     correctRepeats: 3, blockMode: 'stay',          // 'stay' on a card until its day is done | 'cycle'
-    autoAdvanceMs: 1800, autoListen: true,
+    autoAdvanceMs: 0, autoListen: true,             // sm-v26-notecard: 0 = wait for Next on a pass; a value set in Advanced is honored
     dayOffset: 0, demoDayOffset: 0,
     demoMode: false, sound: true,
     saveClips: true,                               // debug log: keep a short audio clip of each spoken attempt
@@ -117,6 +117,13 @@
       // Only the untouched old default moves; a value the user chose in Settings is kept.
       if (s.silenceMs == null || s.silenceMs === 1500) s.silenceMs = 4000;
       s.settingsVer = 26; changed = true;
+    }
+    if (!(s.settingsVer >= 27)) {
+      // sm-v26-notecard: a pass holds on the turned-over card until Next. The old 1800 ms default
+      // was listed in Advanced but never actually used (the timer was a hard-coded 700 ms).
+      // Only the untouched old default moves; a delay the user chose is kept and now honored.
+      if (s.autoAdvanceMs == null || s.autoAdvanceMs === 1800) s.autoAdvanceMs = 0;
+      s.settingsVer = 27; changed = true;
     }
     return { settings: s, changed: changed };
   }

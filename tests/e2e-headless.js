@@ -80,6 +80,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(/E2E 1:1/.test(await ev('document.querySelector(".ref").textContent')), 'block test card is first on Today');
   await ev('window.__sm.state().settings.autoListen=false');   // the classic tests below drive the mic by hand
   ok(await ev("window.__sm.state().settings.silenceMs") === 4000, "notecard: default silence before grading is 4 s (no verdict on a mid-verse breath)");
+  ok(await ev("window.__sm.state().settings.autoAdvanceMs") === 0, "notecard: a pass waits for Next by default");
   await ev("(()=>{const s=window.__sm.state().settings; s.silenceMs=1500; Store.saveSettings(s);})()");   // keep the scripted recitations below quick; the fake recogniser never pauses mid-verse
   await ev('document.querySelector(".hero .begin").click()');
   ok(await ev('document.body.classList.contains("in-session")') && !!(await ev('document.querySelector(".btn.mic.orb")')), 'Begin opens the full-screen session with the orb button');
@@ -272,10 +273,13 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   await ev('[...document.querySelectorAll(".actions button")].find(b=>b.textContent==="Resume").click()');
   await sleep(150);
   ok(await ev('window.__sm.state().study.mode') === 'listening' && await ev('window.__sm.state().study.paused') === false, 'autopilot: Resume listens again');
-  // the real mic path grades A on its own and moves to B with no taps
-  let moved = false;
-  for (let i = 0; i < 60 && !moved; i++) { await sleep(150); moved = (await ev('window.__sm.state().study.cardId')) !== AP.A.id; }
-  ok(moved, 'autopilot: a correct recitation auto-advances to the next verse');
+  // the real mic path grades A and holds on the turned-over card until Next
+  let held = false;
+  for (let i = 0; i < 60 && !held; i++) { await sleep(150); held = (await ev('window.__sm.state().study.mode')) === 'result'; }
+  ok(held && await ev('window.__sm.state().study.cardId') === AP.A.id, 'autopilot: a correct recitation holds on the turned-over card (no auto-advance)');
+  ok(/Word for word/.test(await ev('(document.querySelector(".nc-verdict")||{}).textContent||""')), 'autopilot: the pass verdict stays on screen until Next');
+  await ev('window.__sm.nextPressed()');
+  await sleep(200);
   await ev('window.__fakeSpeech.say = ""');
   const Aafter = await ev(`window.__sm.state().cards.find(c=>c.id===${JSON.stringify(AP.A.id)})`);
   const Aexp = await ev(`Scheduler.recordReview(${JSON.stringify(AP.A)}, ${JSON.stringify(AP.today)}, true).card.due`);
@@ -303,9 +307,11 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(await ev('window.__sm.state().study.mode') === 'listening' || await ev('window.__sm.state().study.mode') === 'idle', 'autopilot: listening resumes for the repeats');
   const mutBeforeEnd = await ev('window.__viewMut');
   ok(await ev('document.getElementById("recite").__tag') === 'same-node', 'no flicker: the same recite view node is still mounted after verse 1 -> verse 2 and the miss');
-  await ev(`window.__sm.gradeAttempt(${JSON.stringify(AP.B.text)})`); await sleep(950);
+  await ev(`window.__sm.gradeAttempt(${JSON.stringify(AP.B.text)})`);
+  ok(await ev('window.__sm.state().study.mode') === 'result', 'autopilot: a correction pass also holds until Next');
+  await ev('window.__sm.nextPressed()'); await sleep(200);
   ok(await ev('document.getElementById("recite").__tag') === 'same-node', 'no flicker: still the same view node during the correct repeats');
-  for (let i = 0; i < 2; i++) { await ev(`window.__sm.gradeAttempt(${JSON.stringify(AP.B.text)})`); await sleep(950); }
+  for (let i = 0; i < 2; i++) { await ev(`window.__sm.gradeAttempt(${JSON.stringify(AP.B.text)})`); await ev('window.__sm.nextPressed()'); await sleep(200); }
   ok(await ev('!!document.querySelector(".hero.done")') && await ev('!document.querySelector("#recite")'), 'autopilot: when the queue is done it flows straight to the all-done screen');
   ok(await ev('[...document.querySelectorAll(".hero.done button")].some(b=>b.textContent==="Endless review")'), 'autopilot: all-done offers Endless review');
   ok(await ev('!!document.querySelector(".hero.done .tm-row")') && await ev('document.querySelectorAll(".hero.done .tm-review").length') === 4 && await ev('document.querySelectorAll(".hero.done .tm-fail").length') === 0, 'autopilot: all-done shows the four passes and no miss marks');
@@ -339,8 +345,12 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
 
   const firstText = await ev('window.__sm.state().cards.find(c=>c.id===window.__sm.state().study.cardId).text');
   await ev('window.__sm.gradeAttempt(' + JSON.stringify(firstText) + ')');
-  await sleep(1100);
-  ok(await ev('window.__sm.state().study.mode') !== 'result', 'endless: a pass auto-advances to the next verse');
+  await sleep(200);
+  const endlessFirstId = await ev('window.__sm.state().study.cardId');
+  ok(await ev('window.__sm.state().study.mode') === 'result', 'endless: a pass holds on the turned-over card until Next');
+  await ev('window.__sm.nextPressed()');
+  await sleep(200);
+  ok(await ev('window.__sm.state().study.cardId') !== endlessFirstId, 'endless: Next card moves to the next verse');
   ok(await ev('window.__sm.state().study.endless') === true, 'endless: still in endless mode after a pass');
   ok(await ev('window.__sm.state().log.slice(-1)[0].phase') === 'endless', 'endless: the attempt is logged as phase endless');
   ok(await ev('JSON.stringify(window.__sm.state().cards.map(c=>({id:c.id,due:c.due,lastAttempt:c.lastAttempt||null,reviewCount:c.reviewCount||0,consecutiveFails:c.consecutiveFails||0,phase:c.phase,pending:c.pendingCorrection||null})))') === dueSnap, 'endless: a pass does not change due dates or review fields');

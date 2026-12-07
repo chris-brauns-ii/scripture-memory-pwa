@@ -10,7 +10,7 @@ named after the tokens; dark values under `prefers-color-scheme: dark`).
 | --- | --- | --- |
 | Card front | Cards tab (`renderToday`) and the session (`mountRecite`, idle) | Date written (memorized date, else added date) and bare card number top right, reference centred. Small-caps line above: kind of card and "1 of N". |
 | Listening | Session, `data-state="listening"` | Card front only, hairline "Listening", outline Finished button. Live words are never shown. A recitation ends on Finished or about 4 s of silence (`silenceMs` 4000). |
-| Pass | Session, `data-state="pass"` | Card turns over in place: verse on ruled lines; italic "Word for word."; Next card. |
+| Pass | Session, `data-state="pass"` | Card turns over in place: verse on ruled lines; italic "Word for word."; stays until Next card (Endless too). Advanced can set a delay; 0, the default, waits. |
 | Near miss | Session, `data-state="miss"` | Marked words underlined with footnote numbers; footnotes under the verdict; Say it again primary, Next card link. Tap a marked word to count it (unchanged override). |
 | Pad | Pad tab (`renderLog`) | Verse written out, dated rows of tallies in the 1991 order (day 1, 3, 5 over day 2, 4), groups of five, passes only. Backup / CSV / import / clear log under "Card box". |
 | Settings | Settings tab | Two items and "Everything else is automatic." Every earlier setting is still there under Advanced. |

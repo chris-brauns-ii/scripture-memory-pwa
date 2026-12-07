@@ -782,6 +782,12 @@
     if (tab === 'study' && rvAttached() && currentCard() && study.mode !== 'result') updateRecite(currentCard());
   }
   function autoAdvance() { if (study.mode === 'result') nextPressed(); }
+  /** Passes wait for Next when autoAdvanceMs is 0 (the default). A positive value in Advanced is honored, including Endless. Misses are unchanged. */
+  function schedulePassAdvance(extraMs) {
+    clearTimeout(study.timer);
+    var hold = settings.autoAdvanceMs || 0;
+    if (hold > 0) study.timer = setTimeout(autoAdvance, hold + (extraMs || 0));
+  }
   function resumeAfterBlockFail() {
     if (study.mode !== 'result') return;
     study.result = null; study.mode = 'idle'; study.msg = '';
@@ -854,7 +860,8 @@
       }
       return;
     }
-    // Strict kinds (review, correction, endless, practice): one result, shown inline, then auto-advance.
+    // Strict kinds (review, correction, endless, practice): one result, shown on the turned-over card.
+    // A pass holds until Next (or auto-advances after autoAdvanceMs, if that is set in Advanced). A miss still auto-advances after FAIL_HOLD_MS.
     var d = G.gradeStrict(text, card.text, []);
     var r = { kind: kind, text: text, diff: d, overridden: [], committed: false, via: via, peeked: study.hint >= 2, stamp: Date.now(), taps: 0 };
     r.trNotes = translationNotesFor(card, d.ops);
@@ -872,8 +879,8 @@
     playGradeSound(d.pass);
     if (d.pass) { commitResult(); r.markIdx = addMark(markKind(card)); }
     renderStudy();
-    // A pass that leaned on a sound-alike stays up a little longer so the accepted word can be read.
-    study.timer = setTimeout(autoAdvance, d.pass ? REVIEW_PASS_HOLD_MS + (acc ? ACCEPTED_HOLD_MS : 0) : FAIL_HOLD_MS + (r.trNotes.length || r.soundedLike ? 1500 : 0));
+    if (d.pass) schedulePassAdvance(acc ? ACCEPTED_HOLD_MS : 0);
+    else study.timer = setTimeout(autoAdvance, FAIL_HOLD_MS + (r.trNotes.length || r.soundedLike ? 1500 : 0));
   }
 
   /** A badly failed strict attempt that matches another verse much better (deck cards + EXTRA_VERSES). Still a miss for this card. */
@@ -907,7 +914,7 @@
       commitResult();
       r.markIdx = addMark(markKind(card));
       renderStudy();
-      study.timer = setTimeout(autoAdvance, REVIEW_PASS_HOLD_MS);
+      schedulePassAdvance(0);
     } else {
       renderStudy();
       study.timer = setTimeout(autoAdvance, FAIL_HOLD_MS + 1000);
@@ -1971,7 +1978,7 @@
     } }, 'Preload Whisper model'), st));
     cur.appendChild(row('Silence that ends a recitation (ms)', num('silenceMs', 600, 5000, 100)));
     cur.appendChild(row('Auto-start listening on next card', chk('autoListen')));
-    cur.appendChild(row('Auto-advance delay after a pass (ms)', num('autoAdvanceMs', 500, 6000, 100)));
+    cur.appendChild(row('Auto-advance delay after a pass (ms)', num('autoAdvanceMs', 0, 6000, 100), '0 waits for Next card. Does not apply to New Verses reps, which still move on by themselves.'));
     cur.appendChild(row('Language', sel('lang', [['en-US', 'English (US)'], ['en-GB', 'English (UK)']]), 'English only in v1.'));
 
     group('Grading');

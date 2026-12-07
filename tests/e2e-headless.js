@@ -461,7 +461,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
     const r0 = real[0];
     const need = ['id', 'ts', 'cardId', 'ref', 'translation', 'kind', 'stage', 'engine', 'refText', 'transcript', 'interim', 'score', 'thresholds', 'decision', 'overrides', 'hint', 'typed', 'durations', 'appVersion', 'userAgent', 'clip', 'session'];
     ok(need.every(k => k in r0), 'debug log: a record has every field (' + need.filter(k => !(k in r0)).join(',') + ' missing)');
-    ok(r0.appVersion === 'sm-v26' && /HeadlessChrome|Chrome/.test(r0.userAgent), 'debug log: app version and user agent are recorded');
+    ok(r0.appVersion === 'sm-v26.1' && /HeadlessChrome|Chrome/.test(r0.userAgent), 'debug log: app version and user agent are recorded');
     ok(r0.decision.pass === true && r0.thresholds.mode === 'strict' && r0.score.errors === 0 && r0.final && r0.final.pass === true && r0.committed === true, 'debug log: strict decision, thresholds, score and committed outcome recorded');
     ok(r0.interim.length >= 1 && r0.durations.listenMs > 0 && r0.durations.firstResultMs > 0 && r0.durations.timeToResultMs > 0, 'debug log: interim transcripts and listen / result timings recorded');
     ok(r0.clip.stored === true && r0.clip.bytes > 500 && /webm|mp4|ogg/.test(r0.clip.mime) && r0.clip.status === 'recorded', 'debug log: the fake mic clip is linked to the record (' + r0.clip.bytes + ' bytes, ' + r0.clip.mime + ')');
@@ -879,8 +879,91 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
     await ev(`(()=>{ const d=window.__sm.debug; d.clipState.suspects=0; window.__sm.state().settings.strictAsr='whisper'; })()`);
   }
 
+  // ---- sm-v26.1 rrweb session recording (test-only setting, off by default)
+  {
+    const sleepUntil = async (expr, n = 60) => { for (let i = 0; i < n; i++) { if (await ev(expr)) return true; await sleep(150); } return false; };
+    await ev('window.confirm = () => true');
+    await ev(`(()=>{ const sm=window.__sm, t=sm.state(); t.settings.autoListen=false; t.settings.recordSessions=false; t.study.paused=true; t.cards.forEach(c=>{ c.phase='review'; if (!c.due) c.due='2099-12-01'; if (!c.reviewStart) c.reviewStart='2026-01-01'; c.pendingCorrection=null; }); Store.saveCards(t.cards,false); if (t.study.endless) sm.stopEndless(); sm.goToday(); window.__gum=0; const g=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); navigator.mediaDevices.getUserMedia=(...a)=>{ window.__gum++; return g(...a); }; })()`);
+    await ev('SessionRec.clear()'); await sleep(200);
+    const rrwebLoaded = () => ev('typeof window.rrwebRecord !== "undefined" || performance.getEntriesByType("resource").some(r=>/rrweb/.test(r.name))');
+    const TEXT = 'window.__sm.state().cards.find(c=>c.id===window.__sm.state().study.cardId).text';
+
+    // setting defaults off, shows in Settings
+    ok(await ev('Store.DEFAULTS.recordSessions') === false && await ev('window.__sm.state().settings.recordSessions') === false, 'recording: the setting defaults to OFF');
+    await ev('window.__sm.setTab("settings")'); await sleep(400);
+    ok(await ev('(()=>{const r=[...document.querySelectorAll(".srow")].find(s=>/Record sessions for debugging/.test(s.textContent)); return !!r && r.querySelector("input").checked===false; })()'), 'recording: Settings has an unchecked "Record sessions for debugging" switch');
+    ok(/^0 session recordings/.test(await ev('document.getElementById("recstats").textContent')) && !!(await ev('document.getElementById("recexport")')), 'recording: Settings shows the recording count and an Export button');
+    await ev('window.__sm.goToday()');
+
+    // setting OFF: an Endless session loads no rrweb and records nothing
+    await ev('window.__sm.startEndless()'); await sleep(500);
+    ok(await ev('SessionRec.active()') === false && !(await rrwebLoaded()), 'recording OFF: Endless start loads no rrweb and starts no recording');
+    await ev(`window.__sm.gradeAttempt(${TEXT})`); await ev('window.__sm.nextPressed()'); await sleep(200);
+    await ev('window.__sm.stopEndless()'); await sleep(300);
+    ok(await ev('SessionRec.stats().then(s=>s.recordings)') === 0 && !(await rrwebLoaded()), 'recording OFF: Endless stop leaves zero recordings and rrweb is still not loaded');
+
+    // setting ON but the Verses tab: never records, never loads rrweb
+    await ev('window.__sm.state().settings.recordSessions = true');
+    await ev('window.__sm.setTab("verses")'); await sleep(500);
+    ok(await ev('SessionRec.begin({ kind: "endless", tab: "verses" })') === false && await ev('SessionRec.active()') === false, 'Verses tab: SessionRec.begin refuses to start');
+    ok(!(await rrwebLoaded()) && await ev('SessionRec.stats().then(s=>s.recordings)') === 0, 'Verses tab: no rrweb loaded and nothing recorded (setting ON)');
+
+    // setting ON, Endless: one continuous recording with markers
+    await ev('window.__sm.goToday()'); await sleep(200);
+    await ev('window.__sm.startEndless()');
+    ok(await sleepUntil('SessionRec.current() && SessionRec.current().recording'), 'recording ON: Endless start loads rrweb and begins recording');
+    ok(await ev('typeof window.rrwebRecord !== "undefined"') && await ev('performance.getEntriesByType("resource").some(r=>/vendor\\/rrweb-record-2\\.3\\.1\\.min\\.js/.test(r.name))'), 'recording ON: rrweb comes from the vendored local file (no CDN)');
+    const refs = [];
+    refs.push(await ev('window.__sm.state().cards.find(c=>c.id===window.__sm.state().study.cardId).ref'));
+    await ev(`window.__sm.gradeAttempt(${TEXT})`); await sleep(150);
+    await ev('window.__sm.nextPressed()'); await sleep(250);
+    refs.push(await ev('window.__sm.state().cards.find(c=>c.id===window.__sm.state().study.cardId).ref'));
+    await ev(`window.__sm.gradeAttempt(${TEXT})`); await sleep(150);
+    await ev('window.__sm.nextPressed()'); await sleep(250);
+    // leaving Endless for the Verses tab ends the recording first: the big Verses DOM is never recorded
+    await ev('window.__sm.setTab("verses")'); await sleep(900);
+    ok(await ev('SessionRec.active()') === false, 'recording: leaving Today for the Verses tab ends the recording');
+    ok(await ev('SessionRec.list().then(l=>l.length)') === 1, 'recording: the whole Endless session is ONE recording');
+    const out = JSON.parse(await ev(`SessionRec.exportData().then(x=>JSON.stringify({ count:x.count, rec:x.recs[0] && { id:x.recs[0].id, status:x.recs[0].status, endReason:x.recs[0].endReason, kind:x.recs[0].kind, bytes:x.recs[0].bytes, types:x.recs[0].events.map(e=>e.type), markers:x.recs[0].markers, customTags:x.recs[0].events.filter(e=>e.type===5).map(e=>e.data.tag), snapshotSize:Math.max.apply(null,x.recs[0].events.filter(e=>e.type===2).map(e=>JSON.stringify(e).length)) } }))`));
+    const rec = out.rec, tags = rec.markers.map(m => m.tag), cnt = t => tags.filter(x => x === t).length;
+    ok(out.count === 1 && rec.status === 'complete' && rec.kind === 'endless' && rec.endReason === 'left-today-tab', 'recording: saved complete, kind endless, ended by leaving the Today tab (' + rec.endReason + ')');
+    ok(rec.types.includes(4) && rec.types.includes(2) && rec.types.length > 3, 'recording: has an rrweb meta event, a full snapshot and incremental events (' + rec.types.length + ' events)');
+    ok(rec.snapshotSize < 250000 && rec.bytes < 600000, 'recording: the snapshot is the Today view, not the Verses list (snapshot ' + rec.snapshotSize + ' B, total ' + rec.bytes + ' B)');
+    ok(cnt('session-start') === 1 && cnt('session-end') === 1 && cnt('verse') >= 3 && cnt('attempt') === 2 && cnt('outcome') === 2, 'recording: markers for session start/end, each verse and each attempt (' + tags.join(',') + ')');
+    ok(rec.customTags.includes('verse') && rec.customTags.includes('attempt') && rec.customTags.includes('outcome'), 'recording: markers are also embedded in the rrweb event stream');
+    const vmarks = rec.markers.filter(m => m.tag === 'verse').map(m => m.data.ref);
+    ok(vmarks[0] === refs[0] && vmarks[1] === refs[1], 'recording: verse markers follow the verses shown (' + vmarks.join(' > ') + ')');
+    const attemptIds = rec.markers.filter(m => m.tag === 'attempt').map(m => m.data.attemptId), outcomeIds = rec.markers.filter(m => m.tag === 'outcome').map(m => m.data.attemptId);
+    const dbgIds = JSON.parse(await ev('DebugLog.listRecords().then(r=>JSON.stringify(r.map(x=>x.id)))'));
+    ok(attemptIds.length === 2 && attemptIds.every(i => dbgIds.includes(i)) && outcomeIds.every(i => attemptIds.includes(i)), 'recording: attempt markers link to the debug-log attempt (clip) ids');
+    ok(await ev('window.__gum') === 0, 'recording: no extra microphone was opened');
+
+    // export from Settings
+    await ev('window.__sm.setTab("settings")'); await sleep(500);
+    ok(/^1 session recording · /.test(await ev('document.getElementById("recstats").textContent')), 'recording: Settings counts the saved recording (' + await ev('document.getElementById("recstats").textContent') + ')');
+    await ev(`(()=>{ window.__shared=null; navigator.canShare = (d) => !!(d && d.files && d.files.length); navigator.share = async (d) => { window.__shared = { name: d.files[0].name, type: d.files[0].type, size: d.files[0].size }; }; })()`);
+    await ev('document.getElementById("recexport").click()');
+    let sh = null; for (let i = 0; i < 40 && !sh; i++) { await sleep(150); sh = await ev('window.__shared'); }
+    ok(sh && /^scripture-memory-sessions-\d{8}-\d{4}\.zip$/.test(sh.name) && sh.type === 'application/zip' && sh.size > 1000, 'recording export: the button hands a .zip to the share sheet (' + JSON.stringify(sh) + ')');
+    const ex = JSON.parse(await ev(`window.__sm.debug.exportRecordings().then(r=>{ const z=DebugLog.readZip(r.bytes); return JSON.stringify({ count:r.count, names:z.map(f=>f.name), idx:JSON.parse(new TextDecoder().decode(z.find(f=>f.name==="sessions-index.json").data)), ses:(()=>{ const f=z.find(f=>/^sessions\\/.*\\.json$/.test(f.name)); const j=JSON.parse(new TextDecoder().decode(f.data)); return { fmt:j.format, events:j.events.length, markers:j.markers.length }; })() }); })`));
+    ok(ex.count === 1 && ex.names.includes('README.txt') && ex.names.includes('sessions-index.json') && ex.names.filter(n => /^sessions\/.+\.json$/.test(n)).length === 1, 'recording export: zip holds README, index and one sessions/<time>_<id>.json (' + ex.names.join(', ') + ')');
+    ok(ex.ses.fmt === 'rrweb-events' && ex.ses.events === rec.types.length && ex.ses.markers === rec.markers.length && ex.idx.sessions[0].attemptIds.length === 2, 'recording export: the file carries the events, the markers and the attempt ids');
+
+    // turning the switch off mid-session ends the recording
+    await ev('window.__sm.goToday()'); await sleep(200);
+    await ev('window.__sm.startEndless()');
+    ok(await sleepUntil('SessionRec.current() && SessionRec.current().recording'), 'recording: a second session starts a second, separate recording');
+    await ev('window.__sm.setTab("settings")'); await sleep(500);
+    await ev(`(()=>{ const r=[...document.querySelectorAll(".srow")].find(s=>/Record sessions for debugging/.test(s.textContent)).querySelector("input"); r.checked=false; r.dispatchEvent(new Event('change')); })()`); await sleep(500);
+    ok(await ev('SessionRec.active()') === false && await ev('window.__sm.state().settings.recordSessions') === false, 'recording: switching the setting off (or leaving Today) ends it');
+    ok(await ev('SessionRec.list().then(l=>l.length)') === 2, 'recording: two sessions, two recordings');
+    // clear
+    await ev('document.getElementById("recclear").click()'); await sleep(600);
+    ok(/^0 session recordings/.test(await ev('document.getElementById("recstats").textContent')), 'recording: Clear recordings empties them');
+    await ev('window.__sm.goToday()');
+  }
   ok(await ev('document.fonts.ready.then(()=>document.fonts.check("16px Newsreader") && document.fonts.check("16px Vollkorn") && document.fonts.check("16px Hanken Grotesk"))'), 'self-hosted Newsreader, Vollkorn and Hanken Grotesk are loaded');
-  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v26"))'), 'service worker cache is sm-v26 (includes fonts)');
+  if (/^http:\/\/(127|localhost)/.test(URL_)) ok(await ev('caches.keys().then(k=>k.includes("sm-v26.1"))'), 'service worker cache is sm-v26.1 (includes fonts)');
   ok(errors.length === 0, 'no JS errors/console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   console.log(fails ? `\n${fails} FAILED` : '\nAll e2e checks passed');
   ws.close(); ch.kill(); await sleep(300); try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}

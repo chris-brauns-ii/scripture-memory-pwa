@@ -24,6 +24,7 @@ drop-in upload; use the folder version for install-to-home-screen and offline su
 | `speech.js` | Web Speech API engine + optional in-browser Whisper (transformers.js from CDN) |
 | `store.js` | localStorage wrapper + default settings |
 | `debuglog.js` | attempt debug log (IndexedDB), audio-clip retention, zip/CSV export (pure helpers unit-tested) |
+| `sessionrec.js` | sm-v26.1 test-only rrweb session recording: lazy-loads `vendor/rrweb-record-2.3.1.min.js`, one recording per Endless session with verse/attempt markers, IndexedDB store (`sm-rec`), retention, zip export |
 | `translation-notes.js` | Generated: per verse, the content words ESV and NIV each use that the other does not (word lists only, no verse text). Rebuild with `node build-translation-notes.js` (fetches the other translation at build time, caches it outside the repo) |
 | `library-verses.js` | 195 already-memorized verses (ESV from esv.org, 4 NIV from biblegateway.com) in Long Term review |
 | `seeds.js` | Optional Demo walkthrough only: ESV Philippians 2:3–10 |
@@ -134,3 +135,14 @@ Once signed in, the app uploads every attempt and its audio clip, syncs card pro
 - **Half-finished wrong verses.** "Oh God, you are my…" on Psalm 49:5 now says "That sounded like Psalm 63:1", including in New Verses blocks. The card's own opening never triggers it. Translation notes are not shown for words inside a long stretch that left the verse.
 - **Shared Endless bookmark.** The bookmark syncs through `public.user_prefs` (owner-only RLS), newest wins, so Mac and iPhone pick up at the same verse.
 - **Debug log.** Strict attempts record `asr.check` (model, load ms, from network, download bytes, inference ms, audio ms, text, errors) and `asr.loads`.
+
+## sm-v26.1: session recording for debugging (rrweb, test-only)
+
+- **Off by default.** Settings > Debug log > **Record sessions for debugging**. With it off, nothing is loaded or recorded. With it on, **Endless** sessions are recorded: one continuous rrweb recording per session (started in `startEndless`, ended in `stopEndless` / when you leave the Today tab / when the switch is turned off), with markers `session-start`, `verse` (each new card), `attempt` and `outcome` (each attempt, with `attemptId` = the debug-log id, which is also the audio clip's id) and `session-end`.
+- **Never on the Verses tab** (a ~750 KB DOM snapshot): recording only starts on Today, and leaving Today ends it first. No microphone is opened and no audio is recorded; recordings link to the existing attempt clips by id.
+- **rrweb** (`@rrweb/record` 2.3.1, MIT, ~24 KiB gzipped) is vendored in `vendor/` and fetched lazily only when a recording starts. It is not precached by the service worker (the runtime cache keeps it after first use). Inputs are masked; canvas, fonts and images are not recorded; mouse-move is not sampled.
+- **Storage** is on this device only (own IndexedDB `sm-rec`, per user): 14 days / 300 recordings, 15 MB and 60 000 events per recording (a recording stops itself at the cap), 150 MB in total (oldest go first). A recording is saved every 5 s and when the page is hidden; if the page dies mid-session it is exported as "interrupted". Nothing is uploaded to Supabase (that would need a new storage bucket and migration).
+- **Export:** Settings > Debug log > **Export session recordings** gives `scripture-memory-sessions-<date>.zip` (share sheet or download, same as the debug export): `README.txt`, `sessions-index.json` and `sessions/<time>_<id>.json` (events + markers). Replay with `new rrweb.Replayer(events)` / rrweb-player; match `attemptId` against `attempts.json` and `audio/` in the debug export. **Clear recordings** deletes them; Erase all data also does.
+- `standalone.html` has no `vendor/` folder, so recording is unavailable there (the switch does nothing).
+- Tests: `tests/sessionrec.test.js` (unit) and the "sm-v26.1 rrweb session recording" block in `tests/e2e-headless.js`.
+

@@ -116,7 +116,10 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(!(/Match |Heard:/.test(await ev('document.body.innerText'))), 'block: fail has no percent line or heard quote');
     ok(await ev('(window.__sm.state().study.marks||[]).length') === marksBeforeMiss && await ev('document.querySelectorAll(".tm-row .tm-fail").length') === 0, 'block: a miss adds no tally mark');
   await sleep(2100);
-  ok(await ev('window.__sm.state().study.mode') === 'listening', 'block: after a miss the mic restarts by itself (no Try again tap)');
+  ok(await ev('window.__sm.state().study.mode') === 'result', 'block: after a miss the card holds until Say it again');
+  await ev('document.querySelector(".rorb").click()');
+  await sleep(200);
+  ok(await ev('window.__sm.state().study.mode') === 'listening', 'block: Say it again restarts the mic');
   await ev(`window.__sm.gradeAttempt(${JSON.stringify(V[3].toLowerCase().replace(/[,.]/g, ''))})`);
   ok(await ev('window.__sm.state().cards[0].blockReps') === 1, 'block: correct recitation counted (1/25)');
   await sleep(250);
@@ -292,17 +295,20 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   ok(await ev('getComputedStyle(document.querySelector("#recite .tm-row")).display') === 'none', 'tally (notecard): no tally marks on the card screen (' + revInk + ', ' + warnInk + ', ' + newInk + ')');
   await sleep(400);
   ok(await ev('window.__sm.state().study.mode') === 'listening', 'autopilot: the mic is already listening for the next verse');
-  // a miss on B: inline diff, outlined mark, tone only, then the correction rule runs hands-free
+  // a miss on B: inline diff, holds until Say it again (so a marked word can still be tapped)
   await ev('window.__sm.gradeAttempt("totally wrong words here")');
   await sleep(150);
   ok(await ev('!!document.querySelector(".s-prompt .diff .w.bad")') && !(await ev('!!document.querySelector(".result, .verdict")')), 'autopilot: a miss shows the word-diff inline, no report screen');
   ok(await ev('window.__sm.state().study.marks.length') === 1 && await ev('document.querySelectorAll(".tm-row .tm-fail").length') === 0 && await ev('document.querySelectorAll(".tm-row .tm-review").length') === 1, 'tally: a miss adds no mark; the earlier pass stays');
   ok(await ev('document.querySelector(".rorb").classList.contains("is-bad")'), 'autopilot: the orb shows the miss without leaving the view');
-  await sleep(3700);
+  await sleep(4000);
+  ok(await ev('window.__sm.state().study.mode') === 'result' && await ev('window.__sm.state().study.cardId') === AP.B.id && !await ev('window.__sm.state().study.result.committed'), 'autopilot: a miss holds on the turned-over card (no auto-advance, including past the old 3.5 s)');
+  await ev('document.querySelector(".rorb").click()');   // Say it again
+  await sleep(200);
   const Bafter = await ev(`window.__sm.state().cards.find(c=>c.id===${JSON.stringify(AP.B.id)})`);
   const Bexp = await ev(`Scheduler.recordReview(${JSON.stringify(AP.B)}, ${JSON.stringify(AP.today)}, false).card`);
   ok(Bafter.due === Bexp.due && Bafter.consecutiveFails === 1 && JSON.stringify(Bafter.pendingCorrection) === JSON.stringify(Bexp.pendingCorrection), 'autopilot: the miss is scheduled exactly as recordReview does (due ' + Bafter.due + ')');
-  ok(await ev('window.__sm.state().study.cardId') === AP.B.id && await ev('window.__sm.state().study.correction.needed') === 3, 'autopilot: after the diff the same verse returns for the correct repeats, no tap');
+  ok(await ev('window.__sm.state().study.cardId') === AP.B.id && await ev('window.__sm.state().study.correction.needed') === 3, 'autopilot: Say it again starts the correct repeats on the same verse');
   ok(/Say it correctly 3 times: 0 \/ 3/.test(await ev('document.querySelector(".s-count").textContent')), 'autopilot: correction progress is shown in the same slot');
   ok(await ev('window.__sm.state().study.mode') === 'listening' || await ev('window.__sm.state().study.mode') === 'idle', 'autopilot: listening resumes for the repeats');
   const mutBeforeEnd = await ev('window.__viewMut');
@@ -358,6 +364,8 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
   await ev('window.__sm.gradeAttempt("totally wrong words here")');
   await sleep(200);
   ok(await ev('window.__sm.state().study.mode') === 'result', 'endless: a miss shows the word-diff result');
+  await sleep(4000);
+  ok(await ev('window.__sm.state().study.mode') === 'result', 'endless: a miss holds until a tap (no auto-advance)');
   ok(await ev('!window.__sm.state().study.correction'), 'endless: a miss does not start a correction loop');
   ok(await ev('!!document.querySelector(".s-prompt .diff")') && !(await ev('!!document.querySelector(".result")')), 'endless: miss shows the word-diff inline in the same view');
   await ev('window.__sm.nextPressed()');

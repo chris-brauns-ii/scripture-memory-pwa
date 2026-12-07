@@ -29,3 +29,8 @@ test('notecard migration: the unused old 1800 ms auto-advance default becomes wa
   assert.equal(Store.migrateSettings(chosenLater).settings.autoAdvanceMs, 1800, 'after the migration an 1800 ms choice in Advanced is respected');
   assert.equal(Store.migrateSettings(chosenLater).changed, false);
 });
+
+test('notecard: there is no miss auto-advance setting; a miss always waits for a tap', () => {
+  assert.equal(Store.DEFAULTS.autoAdvanceMissMs, undefined);
+  assert.ok(!('autoAdvanceMissMs' in Store.DEFAULTS));
+});
